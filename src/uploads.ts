@@ -1,0 +1,15 @@
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import multer from "multer";
+
+export const uploadRoot = path.resolve("uploads");
+mkdirSync(uploadRoot, { recursive: true });
+
+export const upload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, uploadRoot),
+    filename: (_req, file, cb) => cb(null, `${randomUUID()}-${file.originalname}`),
+  }),
+  limits: { fileSize: 25 * 1024 * 1024 },
+});

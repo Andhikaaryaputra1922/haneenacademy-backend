@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",                                  /* Versi JavaScript yang dihasilkan */
+    "module": "NodeNext",                                /* Output ESM agar cocok dengan package.json type=module */
+    "lib": ["ES2020"],                                   /* Library global yang tersedia */
+    "outDir": "./dist",                                  /* Folder hasil kompilasi */
+    "rootDir": "./",                                     /* Lokasi kode sumber */
+    "strict": true,                                      /* Mengaktifkan pengecekan tipe yang ketat */
+    "esModuleInterop": true,                             /* Agar import CommonJS bisa mulus */
+    "skipLibCheck": true,                                /* Mempercepat proses compile */
+    "forceConsistentCasingInFileNames": true,
+    "moduleResolution": "NodeNext",
+    "types": ["node"]                                    /* Memberitahu TS untuk memakai tipe Node.js */
+  },
+  "include": ["**/*.ts"],                                /* Sertakan semua file .ts */
+  "exclude": ["node_modules"]                            /* Abaikan folder node_modules */
+}
