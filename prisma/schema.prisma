@@ -10,6 +10,7 @@ datasource db {
 model User {
   id                    String                 @id @default(cuid())
   name                  String?
+  username              String?                @unique
   email                 String                 @unique
   emailVerified         DateTime?
   passwordHash          String?
@@ -33,9 +34,11 @@ model User {
   teacherCourses        Course[]               @relation("TeacherCourses")
   enrollments           Enrollment[]
   notifications         Notification[]
+  packageEnrollments    PackageEnrollment[]
   parentLinks           ParentStudentLink[]    @relation("ParentLinks")
   studentLinks          ParentStudentLink[]    @relation("StudentLinks")
   quizAttempts          QuizAttempt[]
+  transactions          Transaction[]
 }
 
 model Course {
@@ -58,8 +61,50 @@ model Course {
   teacher        User            @relation("TeacherCourses", fields: [teacherId], references: [id])
   enrollments    Enrollment[]
   lessons        Lesson[]
+  packageCourses PackageCourse[]
   progressTracks ProgressTrack[]
   quizzes        Quiz[]
+  transactions   Transaction[]
+}
+
+model Package {
+  id                 String              @id @default(cuid())
+  name               String              @unique
+  description        String?
+  price              Decimal             @default(0)
+  defaultLessonLimit Int                 @default(0)
+  isActive           Boolean             @default(true)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  packageCourses     PackageCourse[]
+  enrollments        PackageEnrollment[]
+  transactions       Transaction[]
+}
+
+model PackageCourse {
+  packageId   String
+  courseId    String
+  lessonLimit Int?
+  course      Course  @relation(fields: [courseId], references: [id])
+  package     Package @relation(fields: [packageId], references: [id])
+
+  @@id([packageId, courseId])
+  @@index([courseId])
+}
+
+model PackageEnrollment {
+  id        String                  @id @default(cuid())
+  studentId String
+  packageId String
+  status    PackageEnrollmentStatus @default(ACTIVE)
+  startedAt DateTime                @default(now())
+  expiresAt DateTime?
+  package   Package                 @relation(fields: [packageId], references: [id])
+  student   User                    @relation(fields: [studentId], references: [id])
+
+  @@unique([studentId, packageId])
+  @@index([studentId])
+  @@index([packageId])
 }
 
 model Lesson {
@@ -255,12 +300,21 @@ model ParentStudentLink {
 model Transaction {
   id          String        @id @default(cuid())
   userId      String
-  courseId    String
+  courseId    String?
   amount      Decimal
-  provider    String
+  provider    String?
   externalRef String?
   status      PaymentStatus @default(PENDING)
   createdAt   DateTime      @default(now())
+  notes       String?
+  packageId   String?
+  proofUrl    String?
+  updatedAt   DateTime      @updatedAt
+  course      Course?       @relation(fields: [courseId], references: [id])
+  package     Package?      @relation(fields: [packageId], references: [id])
+  user        User          @relation(fields: [userId], references: [id])
+
+  @@index([userId])
 }
 
 model Notification {
@@ -283,6 +337,14 @@ model AuditLog {
   metadata    Json?
   createdAt   DateTime @default(now())
   actor       User     @relation(fields: [actorUserId], references: [id])
+}
+
+enum AuditLogEntity {
+  COURSE
+  USER
+  ENROLLMENT
+  ASSIGNMENT
+  SYSTEM
 }
 
 enum UserRole {
@@ -333,4 +395,10 @@ enum PaymentStatus {
   PAID
   FAILED
   REFUNDED
+}
+
+enum PackageEnrollmentStatus {
+  ACTIVE
+  EXPIRED
+  CANCELED
 }

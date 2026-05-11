@@ -14,10 +14,24 @@ import { quizzesRouter } from "./modules/quizzes/quizzes.routes.js";
 import { assignmentsRouter } from "./modules/assignments/assignments.routes.js";
 import { certificatesRouter } from "./modules/certificates/certificates.routes.js";
 import { lessonsRouter } from "./modules/lessons/lessons.routes.js";
+import { packagesRouter } from "./modules/packages/packages.routes.js";
+import { usersRouter } from "./modules/users/users.routes.js";
+import { transactionsRouter } from "./modules/transactions/transactions.routes.js";
+import { paymentsRouter } from "./modules/payments/payments.routes.js";
+
+import { securityHeaders, manualRateLimit, corsMiddleware } from "./middlewares/security.js";
 
 export const app = express();
+app.use(corsMiddleware);
+app.use(securityHeaders);
 app.use(express.json({ limit: "10mb" }));
 app.use(cookieParser());
+
+// Rate limiting for auth and payments (Relaxed for dev/testing)
+const authLimit = manualRateLimit({ windowMs: 15 * 60 * 1000, max: 100 });
+app.use("/api/auth", authLimit);
+app.use("/api/payments", authLimit);
+
 app.use("/uploads", express.static(uploadRoot));
 app.use(healthRouter);
 app.use(authRouter);
@@ -30,4 +44,8 @@ app.use(quizzesRouter);
 app.use(assignmentsRouter);
 app.use(certificatesRouter);
 app.use(lessonsRouter);
+app.use(packagesRouter);
+app.use(usersRouter);
+app.use(transactionsRouter);
+app.use(paymentsRouter);
 app.use(errorHandler);

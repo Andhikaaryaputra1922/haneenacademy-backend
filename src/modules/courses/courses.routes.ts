@@ -99,3 +99,34 @@ coursesRouter.post(
     return res.status(201).json({ enrollment });
   }),
 );
+
+// =========================
+// Admin: Moderasi Course
+// =========================
+
+const updateCourseStatusSchema = z.object({
+  status: z.enum(["DRAFT", "PUBLISHED", "ARCHIVED"]),
+});
+
+coursesRouter.put(
+  "/api/admin/courses/:courseId/status",
+  asyncHandler(async (req, res) => {
+    const auth = await requireAuth(req);
+    if (!auth) return res.status(401).json({ message: "Unauthorized" });
+    if (!requireRole(auth, ["ADMIN"])) return res.status(403).json({ message: "Forbidden" });
+
+    const courseId = String(req.params.courseId);
+    const parsed = updateCourseStatusSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid payload", errors: parsed.error.issues });
+
+    const existing = await prisma.course.findUnique({ where: { id: courseId } });
+    if (!existing) return res.status(404).json({ message: "Course not found" });
+
+    const updated = await prisma.course.update({
+      where: { id: courseId },
+      data: { status: parsed.data.status },
+    });
+
+    return res.json({ course: updated });
+  }),
+);

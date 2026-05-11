@@ -4,6 +4,7 @@ import { prisma } from "../../prisma.js";
 import { asyncHandler } from "../../middlewares/async.js";
 import { requireAuth, requireRole, ensureCourseEditableByUser } from "../../middlewares/auth.js";
 import { upload } from "../../uploads.js";
+import { getLessonLimitForStudentCourse } from "../packages/package-access.js";
 
 export const lessonsRouter = Router();
 
@@ -37,6 +38,24 @@ lessonsRouter.get(
       orderBy: { orderNumber: "asc" },
     });
 
+    // Gatekeeper paket: batasi akses materi sesuai limit paket (pertemuan).
+    // Catatan: UI student akan otomatis tidak menampilkan tombol "Buka" jika contentUrl null.
+    if (auth.role === "STUDENT") {
+      const limit = await getLessonLimitForStudentCourse(auth.uid, courseId);
+      if (limit) {
+        const sanitized = lessons.map((l) => {
+          const isLocked = l.orderNumber > limit;
+          return {
+            ...l,
+            contentUrl: isLocked ? null : l.contentUrl,
+            youtubeUrl: isLocked ? null : l.youtubeUrl,
+            isLocked,
+          };
+        });
+        return res.json({ lessons: sanitized, lessonLimit: limit });
+      }
+    }
+
     return res.json({ lessons });
   }),
 );
@@ -60,6 +79,9 @@ lessonsRouter.post(
       description: z.string().optional(),
       orderNumber: z.coerce.number().int().min(1).optional(),
       isDownloadable: z.coerce.boolean().optional(),
+      // Untuk materi link eksternal (mis. Google Drive/Vimeo/YouTube link)
+      contentUrl: z.string().url().optional(),
+      youtubeUrl: z.string().url().optional(),
     });
 
     const parsed = schema.safeParse(req.body);
@@ -72,7 +94,8 @@ lessonsRouter.post(
       orderNumber = (last?.orderNumber ?? 0) + 1;
     }
 
-    const contentUrl = req.file ? `/uploads/${req.file.filename}` : undefined;
+    const contentUrl = req.file ? `/uploads/${req.file.filename}` : parsed.data.contentUrl;
+    const youtubeUrl = parsed.data.youtubeUrl;
 
     const lesson = await prisma.lesson.create({
       data: {
@@ -80,9 +103,10 @@ lessonsRouter.post(
         title: parsed.data.title,
         description: parsed.data.description ?? null,
         orderNumber,
-        type: req.file ? "VIDEO" : "LINK",
+        type: req.file ? "VIDEO" : youtubeUrl ? "VIDEO" : "LINK",
         contentUrl: contentUrl ?? null,
-        isDownloadable: parsed.data.isDownloadable ?? true,
+        youtubeUrl: youtubeUrl ?? null,
+        isDownloadable: req.file ? (parsed.data.isDownloadable ?? true) : (parsed.data.isDownloadable ?? false),
       },
     });
 

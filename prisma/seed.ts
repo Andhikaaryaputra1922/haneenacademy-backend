@@ -52,6 +52,41 @@ async function main() {
     select: { id: true },
   });
 
+  // ─── Paket (Subscription) ─────────────────────────────────────────────────
+  const paket10 = await prisma.package.upsert({
+    where: { name: "Paket 10 Pertemuan" },
+    update: { price: 100000, defaultLessonLimit: 10, isActive: true },
+    create: { name: "Paket 10 Pertemuan", price: 100000, defaultLessonLimit: 10, isActive: true },
+    select: { id: true },
+  });
+
+  const paket40 = await prisma.package.upsert({
+    where: { name: "Paket 40 Pertemuan" },
+    update: { price: 400000, defaultLessonLimit: 40, isActive: true },
+    create: { name: "Paket 40 Pertemuan", price: 400000, defaultLessonLimit: 40, isActive: true },
+    select: { id: true },
+  });
+
+  // Mapping course -> paket
+  await prisma.packageCourse.upsert({
+    where: { packageId_courseId: { packageId: paket10.id, courseId: course.id } },
+    update: { lessonLimit: 10 },
+    create: { packageId: paket10.id, courseId: course.id, lessonLimit: 10 },
+  });
+
+  await prisma.packageCourse.upsert({
+    where: { packageId_courseId: { packageId: paket40.id, courseId: course.id } },
+    update: { lessonLimit: 40 },
+    create: { packageId: paket40.id, courseId: course.id, lessonLimit: 40 },
+  });
+
+  // Untuk demo: student otomatis punya Paket 10 Pertemuan (bisa diganti via endpoint subscribe)
+  await prisma.packageEnrollment.upsert({
+    where: { studentId_packageId: { studentId: student.id, packageId: paket10.id } },
+    update: { status: "ACTIVE", expiresAt: null },
+    create: { studentId: student.id, packageId: paket10.id, status: "ACTIVE", expiresAt: null },
+  });
+
   await prisma.enrollment.upsert({
     where: { studentId_courseId: { studentId: student.id, courseId: course.id } },
     update: { status: "ACTIVE", progress: 0 },

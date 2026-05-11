@@ -5,6 +5,7 @@ import { EnrollmentStatus } from "@prisma/client";
 import { prisma } from "../../prisma.js";
 import { asyncHandler } from "../../middlewares/async.js";
 import { ensureCourseEditableByUser, ensureStudentEnrolledInCourse, requireAuth, requireRole } from "../../middlewares/auth.js";
+import { generateQuestions } from "../../lib/ai.js";
 
 export const quizzesRouter = Router();
 
@@ -34,6 +35,28 @@ quizzesRouter.post(
 
     const quiz = await prisma.quiz.create({ data: parsed.data });
     return res.status(201).json({ quiz });
+  }),
+);
+
+quizzesRouter.post(
+  "/api/quizzes/generate-ai",
+  asyncHandler(async (req, res) => {
+    const auth = await requireAuth(req);
+    if (!auth) return res.status(401).json({ message: "Unauthorized" });
+    if (!requireRole(auth, ["TEACHER", "ADMIN"])) return res.status(403).json({ message: "Forbidden" });
+
+    const { prompt, context } = req.body;
+    if (!prompt) return res.status(400).json({ message: "Prompt is required" });
+
+    try {
+      const questions = await generateQuestions(prompt, context);
+      return res.json({ questions });
+    } catch (error: any) {
+      console.error("AI Generation Error:", error);
+      return res.status(500).json({
+        message: error.message || "Failed to generate questions with AI",
+      });
+    }
   }),
 );
 
