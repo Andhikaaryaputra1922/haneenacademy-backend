@@ -52,6 +52,25 @@ async function main() {
     select: { id: true },
   });
 
+  // ─── Chapters & Lessons ──────────────────────────────────────────────────
+  const chapter1 = await prisma.chapter.upsert({
+    where: { id: "seed-chapter-1" },
+    update: { title: "Bab 1: Pengenalan UI/UX", orderNumber: 1 },
+    create: { id: "seed-chapter-1", courseId: course.id, title: "Bab 1: Pengenalan UI/UX", orderNumber: 1 },
+  });
+
+  await prisma.lesson.upsert({
+    where: { id: "seed-lesson-1" },
+    update: { title: "Apa itu UI/UX?", type: "VIDEO", videoUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ", orderNumber: 1 },
+    create: { id: "seed-lesson-1", chapterId: chapter1.id, title: "Apa itu UI/UX?", type: "VIDEO", videoUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ", orderNumber: 1 },
+  });
+
+  await prisma.lesson.upsert({
+    where: { id: "seed-lesson-2" },
+    update: { title: "Prinsip Dasar Desain", type: "VIDEO", videoUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ", orderNumber: 2 },
+    create: { id: "seed-lesson-2", chapterId: chapter1.id, title: "Prinsip Dasar Desain", type: "VIDEO", videoUrl: "https://www.youtube.com/embed/dQw4w9WgXcQ", orderNumber: 2 },
+  });
+
   // ─── Paket (Subscription) ─────────────────────────────────────────────────
   const paket10 = await prisma.package.upsert({
     where: { name: "Paket 10 Pertemuan" },

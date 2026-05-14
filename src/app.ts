@@ -14,10 +14,13 @@ import { quizzesRouter } from "./modules/quizzes/quizzes.routes.js";
 import { assignmentsRouter } from "./modules/assignments/assignments.routes.js";
 import { certificatesRouter } from "./modules/certificates/certificates.routes.js";
 import { lessonsRouter } from "./modules/lessons/lessons.routes.js";
+import { chaptersRouter } from "./modules/chapters/chapters.routes.js";
 import { packagesRouter } from "./modules/packages/packages.routes.js";
 import { usersRouter } from "./modules/users/users.routes.js";
 import { transactionsRouter } from "./modules/transactions/transactions.routes.js";
 import { paymentsRouter } from "./modules/payments/payments.routes.js";
+import { teacherRouter } from "./modules/teacher/teacher.routes.js";
+
 
 import { securityHeaders, manualRateLimit, corsMiddleware } from "./middlewares/security.js";
 
@@ -44,8 +47,11 @@ app.use(quizzesRouter);
 app.use(assignmentsRouter);
 app.use(certificatesRouter);
 app.use(lessonsRouter);
+app.use(chaptersRouter);
 app.use(packagesRouter);
 app.use(usersRouter);
 app.use(transactionsRouter);
 app.use(paymentsRouter);
+app.use(teacherRouter);
+
 app.use(errorHandler);

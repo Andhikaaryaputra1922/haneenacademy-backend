@@ -9,7 +9,7 @@ import { requireAuth } from "../../middlewares/auth.js";
 import { verifyRecaptcha } from "../../middlewares/recaptcha.js";
 
 export const authRouter = Router();
-const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+const googleClient = new OAuth2Client((process.env.GOOGLE_CLIENT_ID || "").trim());
 
 const loginSchema = z.object({
   email: z.string(), // accepts email or username
@@ -22,12 +22,12 @@ authRouter.post(
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid payload", errors: parsed.error.issues });
 
-    const payload = parsed.data;
+    const identifier = parsed.data.email.toLowerCase().trim();
     const user = await prisma.user.findFirst({ 
       where: { 
         OR: [
-          { email: payload.email },
-          { username: payload.email }
+          { email: identifier },
+          { username: identifier }
         ]
       } 
     });
@@ -35,7 +35,7 @@ authRouter.post(
     // Always hash even if user doesn't exist to prevent timing attacks
     const dummyHash = "$2b$10$K9p/v7vV7vV7vV7vV7vV7uV7vV7vV7vV7vV7vV7vV7vV7vV7vV7vV";
     const passwordHash = user?.passwordHash || dummyHash;
-    const isValid = await bcrypt.compare(payload.password, passwordHash);
+    const isValid = await bcrypt.compare(parsed.data.password, passwordHash);
 
     if (!user || !isValid) {
       return res.status(401).json({ message: "Email atau password salah" });
@@ -132,7 +132,7 @@ authRouter.post(
     try {
       const ticket = await googleClient.verifyIdToken({
         idToken: token,
-        audience: process.env.GOOGLE_CLIENT_ID,
+        audience: (process.env.GOOGLE_CLIENT_ID || "").trim(),
       });
       const payload = ticket.getPayload();
       if (!payload || !payload.email) return res.status(400).json({ message: "Invalid Google token" });

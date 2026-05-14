@@ -49,9 +49,14 @@ packagesRouter.get(
                 category: true, 
                 thumbnailUrl: true,
                 teacher: { select: { name: true } },
-                lessons: {
-                  select: { id: true, title: true, orderNumber: true, type: true },
-                  orderBy: { orderNumber: "asc" }
+                chapters: {
+                  orderBy: { orderNumber: "asc" },
+                  include: {
+                    lessons: {
+                      select: { id: true, title: true, orderNumber: true, type: true },
+                      orderBy: { orderNumber: "asc" }
+                    }
+                  }
                 }
               }
             }
@@ -526,41 +531,47 @@ packagesRouter.get(
     const allowedCourseIds = Array.from(limitMap.keys());
     if (allowedCourseIds.length === 0) return res.json({ courses: [] });
 
-    const [courses, lessons] = await Promise.all([
+    const [courses, chapters] = await Promise.all([
       prisma.course.findMany({
         where: { id: { in: allowedCourseIds } },
         select: { id: true, title: true },
         orderBy: { title: "asc" },
       }),
-      prisma.lesson.findMany({
+      prisma.chapter.findMany({
         where: { courseId: { in: allowedCourseIds } },
+        include: {
+          lessons: {
+            orderBy: { orderNumber: "asc" }
+          }
+        },
         orderBy: [{ courseId: "asc" }, { orderNumber: "asc" }],
       }),
     ]);
 
-    const lessonsByCourse = new Map<string, typeof lessons>();
-    for (const l of lessons) {
-      const arr = lessonsByCourse.get(l.courseId) ?? [];
-      arr.push(l);
-      lessonsByCourse.set(l.courseId, arr);
+    const lessonsByCourse = new Map<string, any[]>();
+    for (const chapter of chapters) {
+      const arr = lessonsByCourse.get(chapter.courseId) ?? [];
+      arr.push(...chapter.lessons);
+      lessonsByCourse.set(chapter.courseId, arr);
     }
 
     const result = courses.map((c) => {
       const limit = limitMap.get(c.id) ?? Number.MAX_SAFE_INTEGER;
-      const list = (lessonsByCourse.get(c.id) ?? []).map((l) => {
-        const isLocked = l.orderNumber > limit;
+      const list = (lessonsByCourse.get(c.id) ?? []).map((l, index) => {
+        const globalOrder = index + 1;
+        const isLocked = globalOrder > limit;
         return {
           id: l.id,
           title: l.title,
           description: l.description,
-          orderNumber: l.orderNumber,
+          orderNumber: globalOrder,
           type: l.type,
           createdAt: l.createdAt,
-          isDownloadable: l.isDownloadable,
-          courseId: l.courseId,
+          isDownloadable: true,
+          courseId: c.id,
           // Jangan bocorkan URL kalau locked
-          contentUrl: isLocked ? null : l.contentUrl,
-          youtubeUrl: isLocked ? null : l.youtubeUrl,
+          contentUrl: isLocked ? null : l.attachmentUrl,
+          youtubeUrl: isLocked ? null : l.videoUrl,
           isLocked,
         };
       });

@@ -4,162 +4,213 @@ import { prisma } from "../../prisma.js";
 import { asyncHandler } from "../../middlewares/async.js";
 import { requireAuth, requireRole, ensureCourseEditableByUser } from "../../middlewares/auth.js";
 import { upload } from "../../uploads.js";
-import { getLessonLimitForStudentCourse } from "../packages/package-access.js";
 
 export const lessonsRouter = Router();
 
-// GET /api/courses/:courseId/lessons — list lessons per course
-lessonsRouter.get(
-  "/api/courses/:courseId/lessons",
-  asyncHandler(async (req, res) => {
-    const auth = await requireAuth(req);
-    if (!auth) return res.status(401).json({ message: "Unauthorized" });
-
-    // Express type defs kadang me-return string | string[] untuk params (tergantung versi/typing),
-    // sementara Prisma butuh string.
-    const courseId = req.params.courseId as string;
-
-    // Student harus enrolled
-    if (auth.role === "STUDENT") {
-      const enrolled = await prisma.enrollment.findFirst({
-        where: { courseId, studentId: auth.uid, status: { in: ["ACTIVE", "COMPLETED"] } },
-      });
-      if (!enrolled) return res.status(403).json({ message: "Forbidden" });
-    }
-
-    // Teacher hanya bisa lihat course miliknya
-    if (auth.role === "TEACHER") {
-      const course = await prisma.course.findFirst({ where: { id: courseId, teacherId: auth.uid } });
-      if (!course) return res.status(403).json({ message: "Forbidden" });
-    }
-
-    const lessons = await prisma.lesson.findMany({
-      where: { courseId },
-      orderBy: { orderNumber: "asc" },
-    });
-
-    // Gatekeeper paket: batasi akses materi sesuai limit paket (pertemuan).
-    // Catatan: UI student akan otomatis tidak menampilkan tombol "Buka" jika contentUrl null.
-    if (auth.role === "STUDENT") {
-      const limit = await getLessonLimitForStudentCourse(auth.uid, courseId);
-      if (limit) {
-        const sanitized = lessons.map((l) => {
-          const isLocked = l.orderNumber > limit;
-          return {
-            ...l,
-            contentUrl: isLocked ? null : l.contentUrl,
-            youtubeUrl: isLocked ? null : l.youtubeUrl,
-            isLocked,
-          };
-        });
-        return res.json({ lessons: sanitized, lessonLimit: limit });
-      }
-    }
-
-    return res.json({ lessons });
-  }),
-);
-
-// POST /api/courses/:courseId/lessons — upload rekaman (teacher only)
+// POST /api/chapters/:chapterId/lessons - Create lesson (Teacher/Admin)
 lessonsRouter.post(
-  "/api/courses/:courseId/lessons",
-  upload.single("file"),
+  "/api/chapters/:chapterId/lessons",
+  upload.fields([{ name: 'thumbnail', maxCount: 1 }, { name: 'attachment', maxCount: 1 }]),
   asyncHandler(async (req, res) => {
     const auth = await requireAuth(req);
-    if (!auth) return res.status(401).json({ message: "Unauthorized" });
-    if (!requireRole(auth, ["TEACHER", "ADMIN"])) return res.status(403).json({ message: "Forbidden" });
+    if (!auth || !requireRole(auth, ["TEACHER", "ADMIN"])) {
+      return res.status(403).json({ message: "Forbidden" });
+    }
 
-    const courseId = req.params.courseId as string;
-    if (!(await ensureCourseEditableByUser(auth, courseId))) {
+    const { chapterId } = req.params as { chapterId: string };
+    const chapter = await prisma.chapter.findUnique({ where: { id: chapterId } });
+    if (!chapter) return res.status(404).json({ message: "Chapter not found" });
+
+    if (!(await ensureCourseEditableByUser(auth, chapter.courseId))) {
       return res.status(403).json({ message: "Forbidden" });
     }
 
     const schema = z.object({
       title: z.string().min(1),
       description: z.string().optional(),
-      orderNumber: z.coerce.number().int().min(1).optional(),
-      isDownloadable: z.coerce.boolean().optional(),
-      // Untuk materi link eksternal (mis. Google Drive/Vimeo/YouTube link)
-      contentUrl: z.string().url().optional(),
-      youtubeUrl: z.string().url().optional(),
+      type: z.enum(["VIDEO", "PDF", "PPT", "DOC", "AUDIO", "LINK"]).default("VIDEO"),
+      videoUrl: z.string().optional(),
+      orderNumber: z.coerce.number().int().optional(),
+      isPreview: z.coerce.boolean().optional(),
+      durationInSeconds: z.coerce.number().int().optional(),
     });
 
     const parsed = schema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Invalid payload", errors: parsed.error.issues });
+    if (!parsed.success) return res.status(400).json({ errors: parsed.error.issues });
 
-    // Hitung orderNumber otomatis kalau tidak diisi
     let orderNumber = parsed.data.orderNumber;
-    if (!orderNumber) {
-      const last = await prisma.lesson.findFirst({ where: { courseId }, orderBy: { orderNumber: "desc" } });
+    if (orderNumber === undefined) {
+      const last = await prisma.lesson.findFirst({
+        where: { chapterId },
+        orderBy: { orderNumber: "desc" }
+      });
       orderNumber = (last?.orderNumber ?? 0) + 1;
     }
 
-    const contentUrl = req.file ? `/uploads/${req.file.filename}` : parsed.data.contentUrl;
-    const youtubeUrl = parsed.data.youtubeUrl;
+    const files = req.files as { [fieldname: string]: Express.Multer.File[] };
+    const thumbnailUrl = files?.thumbnail?.[0] ? `/uploads/${files.thumbnail[0].filename}` : null;
+    const attachmentUrl = files?.attachment?.[0] ? `/uploads/${files.attachment[0].filename}` : null;
 
     const lesson = await prisma.lesson.create({
       data: {
-        courseId,
+        chapterId,
         title: parsed.data.title,
-        description: parsed.data.description ?? null,
+        description: parsed.data.description,
+        type: parsed.data.type as any,
+        videoUrl: parsed.data.videoUrl,
+        thumbnailUrl,
+        attachmentUrl,
         orderNumber,
-        type: req.file ? "VIDEO" : youtubeUrl ? "VIDEO" : "LINK",
-        contentUrl: contentUrl ?? null,
-        youtubeUrl: youtubeUrl ?? null,
-        isDownloadable: req.file ? (parsed.data.isDownloadable ?? true) : (parsed.data.isDownloadable ?? false),
-      },
+        isPreview: parsed.data.isPreview ?? false,
+        durationInSeconds: parsed.data.durationInSeconds,
+      }
     });
 
     return res.status(201).json({ lesson });
-  }),
+  })
 );
 
-// PATCH /api/lessons/:lessonId — edit lesson
-lessonsRouter.patch(
-  "/api/lessons/:lessonId",
+// GET /api/lessons/:id - Securely fetch lesson for viewing
+lessonsRouter.get(
+  "/api/lessons/:id",
   asyncHandler(async (req, res) => {
     const auth = await requireAuth(req);
     if (!auth) return res.status(401).json({ message: "Unauthorized" });
-    if (!requireRole(auth, ["TEACHER", "ADMIN"])) return res.status(403).json({ message: "Forbidden" });
 
-    const lessonId = req.params.lessonId as string;
-    const lesson = await prisma.lesson.findUnique({ where: { id: lessonId } });
+    const id = req.params.id as string;
+    const lesson = await prisma.lesson.findUnique({
+      where: { id },
+      include: {
+        chapter: {
+          select: { courseId: true }
+        }
+      }
+    });
+
     if (!lesson) return res.status(404).json({ message: "Lesson not found" });
-    if (!(await ensureCourseEditableByUser(auth, lesson.courseId))) return res.status(403).json({ message: "Forbidden" });
+
+    // Validate access
+    if (auth.role === "STUDENT" && !lesson.isPreview) {
+      const enrolled = await prisma.enrollment.findFirst({
+        where: { courseId: lesson.chapter.courseId, studentId: auth.uid }
+      });
+      if (!enrolled) return res.status(403).json({ message: "Enrollment required to view this lesson" });
+    }
+
+    // Include student progress
+    const progress = await prisma.lessonProgress.findUnique({
+      where: { userId_lessonId: { userId: auth.uid, lessonId: id } }
+    });
+
+    return res.json({ lesson, progress });
+  })
+);
+
+// POST /api/lessons/:id/progress - Update learning progress
+lessonsRouter.post(
+  "/api/lessons/:id/progress",
+  asyncHandler(async (req, res) => {
+    const auth = await requireAuth(req);
+    if (!auth) return res.status(401).json({ message: "Unauthorized" });
+
+    const id = req.params.id as string;
+    const schema = z.object({
+      watchedSeconds: z.number().int().min(0).optional(),
+      isCompleted: z.boolean().optional(),
+    });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ errors: parsed.error.issues });
+
+    const progress = await prisma.lessonProgress.upsert({
+      where: { userId_lessonId: { userId: auth.uid, lessonId: id } },
+      create: {
+        userId: auth.uid,
+        lessonId: id,
+        watchedSeconds: parsed.data.watchedSeconds ?? 0,
+        isCompleted: parsed.data.isCompleted ?? false,
+      },
+      update: {
+        watchedSeconds: parsed.data.watchedSeconds,
+        isCompleted: parsed.data.isCompleted,
+        lastWatchedAt: new Date(),
+      }
+    });
+
+    return res.json({ progress });
+  })
+);
+
+// PATCH /api/lessons/:id - Update lesson metadata
+lessonsRouter.patch(
+  "/api/lessons/:id",
+  upload.fields([{ name: 'thumbnail', maxCount: 1 }, { name: 'attachment', maxCount: 1 }]),
+  asyncHandler(async (req, res) => {
+    const auth = await requireAuth(req);
+    if (!auth || !requireRole(auth, ["TEACHER", "ADMIN"])) {
+      return res.status(403).json({ message: "Forbidden" });
+    }
+
+    const id = req.params.id as string;
+    const lesson = await prisma.lesson.findUnique({
+      where: { id },
+      include: { chapter: true }
+    });
+    if (!lesson) return res.status(404).json({ message: "Lesson not found" });
+
+    if (!(await ensureCourseEditableByUser(auth, lesson.chapter.courseId))) {
+      return res.status(403).json({ message: "Forbidden" });
+    }
 
     const schema = z.object({
       title: z.string().min(1).optional(),
       description: z.string().optional(),
-      orderNumber: z.number().int().min(1).optional(),
-      isDownloadable: z.boolean().optional(),
+      videoUrl: z.string().optional(),
+      orderNumber: z.coerce.number().int().optional(),
+      isPreview: z.coerce.boolean().optional(),
+      status: z.string().optional(),
+      durationInSeconds: z.coerce.number().int().optional(),
     });
 
     const parsed = schema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Invalid payload", errors: parsed.error.issues });
+    if (!parsed.success) return res.status(400).json({ errors: parsed.error.issues });
+
+    const files = req.files as { [fieldname: string]: Express.Multer.File[] };
+    const updateData: any = { ...parsed.data };
+    
+    if (files?.thumbnail?.[0]) updateData.thumbnailUrl = `/uploads/${files.thumbnail[0].filename}`;
+    if (files?.attachment?.[0]) updateData.attachmentUrl = `/uploads/${files.attachment[0].filename}`;
 
     const updated = await prisma.lesson.update({
-      where: { id: lessonId },
-      data: parsed.data,
+      where: { id },
+      data: updateData
     });
 
     return res.json({ lesson: updated });
-  }),
+  })
 );
 
-// DELETE /api/lessons/:lessonId
+// DELETE /api/lessons/:id
 lessonsRouter.delete(
-  "/api/lessons/:lessonId",
+  "/api/lessons/:id",
   asyncHandler(async (req, res) => {
     const auth = await requireAuth(req);
-    if (!auth) return res.status(401).json({ message: "Unauthorized" });
-    if (!requireRole(auth, ["TEACHER", "ADMIN"])) return res.status(403).json({ message: "Forbidden" });
+    if (!auth || !requireRole(auth, ["TEACHER", "ADMIN"])) {
+      return res.status(403).json({ message: "Forbidden" });
+    }
 
-    const lessonId = req.params.lessonId as string;
-    const lesson = await prisma.lesson.findUnique({ where: { id: lessonId } });
+    const id = req.params.id as string;
+    const lesson = await prisma.lesson.findUnique({
+      where: { id },
+      include: { chapter: true }
+    });
     if (!lesson) return res.status(404).json({ message: "Lesson not found" });
-    if (!(await ensureCourseEditableByUser(auth, lesson.courseId))) return res.status(403).json({ message: "Forbidden" });
 
-    await prisma.lesson.delete({ where: { id: lessonId } });
-    return res.json({ ok: true });
-  }),
+    if (!(await ensureCourseEditableByUser(auth, lesson.chapter.courseId))) {
+      return res.status(403).json({ message: "Forbidden" });
+    }
+
+    await prisma.lesson.delete({ where: { id } });
+    return res.json({ message: "Lesson deleted" });
+  })
 );

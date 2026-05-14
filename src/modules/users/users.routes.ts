@@ -219,3 +219,65 @@ usersRouter.delete(
     return res.json({ ok: true });
   }),
 );
+
+// =========================
+// Profile Management (Self)
+// =========================
+
+usersRouter.get(
+  "/api/users/me",
+  asyncHandler(async (req, res) => {
+    const auth = await requireAuth(req);
+    if (!auth) return res.status(401).json({ message: "Unauthorized" });
+
+    const user = await prisma.user.findUnique({
+      where: { id: auth.uid },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        image: true,
+        phone: true,
+        bio: true,
+        school: true,
+      },
+    });
+
+    return res.json({ user });
+  }),
+);
+
+const updateProfileSchema = z.object({
+  name: z.string().min(2).optional(),
+  phone: z.string().optional().nullable(),
+  bio: z.string().optional().nullable(),
+  image: z.string().optional().nullable(),
+});
+
+usersRouter.patch(
+  "/api/users/profile",
+  asyncHandler(async (req, res) => {
+    const auth = await requireAuth(req);
+    if (!auth) return res.status(401).json({ message: "Unauthorized" });
+
+    const parsed = updateProfileSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Invalid payload", errors: parsed.error.issues });
+
+    const updated = await prisma.user.update({
+      where: { id: auth.uid },
+      data: parsed.data,
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        image: true,
+        phone: true,
+        bio: true,
+      },
+    });
+
+    return res.json({ user: updated });
+  }),
+);
