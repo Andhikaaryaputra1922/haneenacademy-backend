@@ -20,20 +20,49 @@ import { usersRouter } from "./modules/users/users.routes.js";
 import { transactionsRouter } from "./modules/transactions/transactions.routes.js";
 import { paymentsRouter } from "./modules/payments/payments.routes.js";
 import { teacherRouter } from "./modules/teacher/teacher.routes.js";
+import { schedulesRouter } from "./modules/schedules/schedules.routes.js";
 
 
-import { securityHeaders, manualRateLimit, corsMiddleware } from "./middlewares/security.js";
+import helmet from "helmet";
+import { rateLimit } from "express-rate-limit";
+import { corsMiddleware } from "./middlewares/security.js";
 
 export const app = express();
+
+// Global Security Headers
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+      "script-src": ["'self'", "'unsafe-inline'", "https://accounts.google.com"],
+      "frame-src": ["'self'", "https://accounts.google.com"],
+      "connect-src": ["'self'", "https://accounts.google.com"],
+      "img-src": ["'self'", "data:", "https:"],
+    },
+  },
+}));
+
 app.use(corsMiddleware);
-app.use(securityHeaders);
 app.use(express.json({ limit: "10mb" }));
 app.use(cookieParser());
 
-// Rate limiting for auth and payments (Relaxed for dev/testing)
-const authLimit = manualRateLimit({ windowMs: 15 * 60 * 1000, max: 100 });
+// Robust Rate Limiting
+const globalLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 200,
+  message: { message: "Too many requests from this IP, please try again after 15 minutes." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const authLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20, // Strict: only 20 attempts per 15 mins
+  message: { message: "Too many login/register attempts. Please try again later." },
+});
+
+app.use("/api", globalLimit);
 app.use("/api/auth", authLimit);
-app.use("/api/payments", authLimit);
 
 app.use("/uploads", express.static(uploadRoot));
 app.use(healthRouter);
@@ -53,5 +82,6 @@ app.use(usersRouter);
 app.use(transactionsRouter);
 app.use(paymentsRouter);
 app.use(teacherRouter);
+app.use(schedulesRouter);
 
 app.use(errorHandler);

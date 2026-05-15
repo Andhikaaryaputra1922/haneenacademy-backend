@@ -31,7 +31,7 @@ lessonsRouter.post(
       type: z.enum(["VIDEO", "PDF", "PPT", "DOC", "AUDIO", "LINK"]).default("VIDEO"),
       videoUrl: z.string().optional(),
       orderNumber: z.coerce.number().int().optional(),
-      isPreview: z.coerce.boolean().optional(),
+      isPreview: z.preprocess((v) => v === "true" || v === true, z.boolean()).optional(),
       durationInSeconds: z.coerce.number().int().optional(),
     });
 
@@ -167,7 +167,7 @@ lessonsRouter.patch(
       description: z.string().optional(),
       videoUrl: z.string().optional(),
       orderNumber: z.coerce.number().int().optional(),
-      isPreview: z.coerce.boolean().optional(),
+      isPreview: z.preprocess((v) => v === "true" || v === true, z.boolean()).optional(),
       status: z.string().optional(),
       durationInSeconds: z.coerce.number().int().optional(),
     });

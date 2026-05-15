@@ -24,7 +24,7 @@ const storage = multer.diskStorage({
   },
 });
 
-const upload = multer({ 
+const upload = multer({
   storage,
   fileFilter: (_req, file, cb) => {
     if (allowedMimes.includes(file.mimetype)) {
@@ -103,7 +103,7 @@ paymentsRouter.post(
     };
 
     const snapResponse = await snap.createTransaction(parameter);
-    
+
     // 3. Kembalikan token ke frontend
     return res.json({ token: snapResponse.token, redirectUrl: snapResponse.redirect_url });
   })
@@ -160,7 +160,7 @@ paymentsRouter.post(
         } catch (err) {
           // Jika update gagal, berarti sudah diupdate oleh request lain atau status berubah
           console.log("Transaction already processed or status changed.");
-          return; 
+          return;
         }
 
         // 2. Enroll Paket
@@ -170,12 +170,16 @@ paymentsRouter.post(
             include: { packageCourses: true }
           });
           if (pkg) {
+            const expiresAt = pkg.defaultLessonLimit > 0
+              ? new Date(Date.now() + pkg.defaultLessonLimit * 24 * 60 * 60 * 1000)
+              : null;
+
             await txPrisma.packageEnrollment.upsert({
               where: { studentId_packageId: { studentId: tx.userId, packageId: tx.packageId } },
-              update: { status: "ACTIVE" },
-              create: { studentId: tx.userId, packageId: tx.packageId, status: "ACTIVE" }
+              update: { status: "ACTIVE", startedAt: new Date(), expiresAt },
+              create: { studentId: tx.userId, packageId: tx.packageId, status: "ACTIVE", expiresAt }
             });
-            
+
             // Enroll Courses di dalam paket
             for (const pc of pkg.packageCourses) {
               await txPrisma.enrollment.upsert({
@@ -190,11 +194,11 @@ paymentsRouter.post(
         // --- Kirim Email Notifikasi ---
         const user = await txPrisma.user.findUnique({ where: { id: tx.userId } });
         const pkg = tx.packageId ? await txPrisma.package.findUnique({ where: { id: tx.packageId } }) : null;
-        
+
         if (user) {
           const itemName = pkg?.name || "Materi Belajar";
-          const emailHtml = getPaymentSuccessTemplate(user.name, itemName);
-          
+          const emailHtml = getPaymentSuccessTemplate(user.name || "Siswa", itemName);
+
           sendEmail({
             to: user.email,
             subject: "Pembayaran Sukses! Selamat Belajar di Haneen Academy",
@@ -277,11 +281,15 @@ paymentsRouter.post(
         },
       });
 
+      const expiresAt = pkg.defaultLessonLimit > 0
+        ? new Date(Date.now() + pkg.defaultLessonLimit * 24 * 60 * 60 * 1000)
+        : null;
+
       // Enroll Paket
       await txPrisma.packageEnrollment.upsert({
         where: { studentId_packageId: { studentId: auth.uid, packageId: pkg.id } },
-        update: { status: "ACTIVE" },
-        create: { studentId: auth.uid, packageId: pkg.id, status: "ACTIVE" },
+        update: { status: "ACTIVE", startedAt: new Date(), expiresAt },
+        create: { studentId: auth.uid, packageId: pkg.id, status: "ACTIVE", expiresAt },
       });
 
       // Enroll Courses

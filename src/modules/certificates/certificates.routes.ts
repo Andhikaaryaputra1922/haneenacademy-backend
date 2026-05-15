@@ -28,7 +28,7 @@ certificatesRouter.get(
     if (auth.role === "TEACHER") {
       const certificates = await prisma.certificate.findMany({
         where: {
-          course: { teacherId: auth.uid },
+          course: { teachers: { some: { id: auth.uid } } },
           ...(courseId ? { courseId } : {}),
           ...(userId ? { userId } : {}),
         },
@@ -80,9 +80,9 @@ certificatesRouter.post(
     if (auth.role === "TEACHER") {
       const course = await prisma.course.findUnique({
         where: { id: courseId },
-        select: { teacherId: true },
+        select: { teachers: { select: { id: true } } },
       });
-      if (!course || course.teacherId !== auth.uid) {
+      if (!course || !course.teachers.some((t: any) => t.id === auth.uid)) {
         return res.status(403).json({ message: "Forbidden: You don't own this course" });
       }
     }
@@ -131,9 +131,9 @@ certificatesRouter.post(
     if (auth.role === "TEACHER") {
       const course = await prisma.course.findUnique({
         where: { id: parsed.data.courseId },
-        select: { teacherId: true },
+        select: { teachers: { select: { id: true } } },
       });
-      if (!course || course.teacherId !== auth.uid) {
+      if (!course || !course.teachers.some((t: any) => t.id === auth.uid)) {
         return res.status(403).json({ message: "Forbidden: You don't own this course" });
       }
     }
@@ -165,13 +165,13 @@ certificatesRouter.delete(
 
     const existing = await prisma.certificate.findUnique({
       where: { id },
-      include: { course: { select: { teacherId: true } } },
+      include: { course: { select: { teachers: { select: { id: true } } } } },
     });
 
     if (!existing) return res.status(404).json({ message: "Certificate not found" });
 
     // Ownership check for TEACHER
-    if (auth.role === "TEACHER" && existing.course.teacherId !== auth.uid) {
+    if (auth.role === "TEACHER" && !existing.course.teachers.some((t: any) => t.id === auth.uid)) {
       return res.status(403).json({ message: "Forbidden: You don't own the course for this certificate" });
     }
 

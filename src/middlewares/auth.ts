@@ -19,9 +19,9 @@ export function requireRole(auth: AuthPayload, roles: Array<"ADMIN" | "TEACHER" 
 export async function ensureCourseEditableByUser(auth: AuthPayload, courseId: string) {
   if (auth.role === "ADMIN") return true;
   if (auth.role !== "TEACHER") return false;
-  const course = await prisma.course.findUnique({ where: { id: courseId }, select: { teacherId: true } });
+  const course = await prisma.course.findUnique({ where: { id: courseId }, select: { teachers: { select: { id: true } } } });
   if (!course) return false;
-  return course.teacherId === auth.uid;
+  return course.teachers.some((t: any) => t.id === auth.uid);
 }
 
 export async function ensureStudentEnrolledInCourse(studentId: string, courseId: string) {

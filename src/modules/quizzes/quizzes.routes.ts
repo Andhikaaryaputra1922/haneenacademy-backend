@@ -29,9 +29,9 @@ quizzesRouter.post(
     const parsed = createQuizSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid payload", errors: parsed.error.issues });
 
-    const course = await prisma.course.findUnique({ where: { id: parsed.data.courseId }, select: { id: true, teacherId: true } });
+    const course = await prisma.course.findUnique({ where: { id: parsed.data.courseId }, select: { id: true, teachers: { select: { id: true } } } });
     if (!course) return res.status(404).json({ message: "Course not found" });
-    if (auth.role === "TEACHER" && course.teacherId !== auth.uid) return res.status(403).json({ message: "Forbidden" });
+    if (auth.role === "TEACHER" && !course.teachers.some((t: any) => t.id === auth.uid)) return res.status(403).json({ message: "Forbidden" });
 
     const quiz = await prisma.quiz.create({ data: parsed.data });
     return res.status(201).json({ quiz });
@@ -107,10 +107,10 @@ quizzesRouter.get(
       auth.role === "STUDENT"
         ? {
             ...(courseId ? { courseId } : {}),
-            course: { is: { enrollments: { some: { studentId: auth.uid, status: EnrollmentStatus.ACTIVE } } } },
+            course: { enrollments: { some: { studentId: auth.uid, status: EnrollmentStatus.ACTIVE } } },
           }
         : auth.role === "TEACHER"
-          ? { ...(courseId ? { courseId } : {}), course: { is: { teacherId: auth.uid } } }
+          ? { ...(courseId ? { courseId } : {}), course: { teachers: { some: { id: auth.uid } } } }
           : { ...(courseId ? { courseId } : {}) };
 
     const quizzes = await prisma.quiz.findMany({
@@ -287,7 +287,7 @@ quizzesRouter.get(
     if (!(await ensureCourseEditableByUser(auth, quiz.courseId))) return res.status(403).json({ message: "Forbidden" });
 
     const attempts = await prisma.quizAttempt.findMany({
-      where: { quizId },
+      where: { quizId, student: { isActive: true } },
       include: { student: { select: { id: true, name: true, email: true } } },
       orderBy: { startedAt: "desc" },
       take: 100,

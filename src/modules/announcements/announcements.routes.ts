@@ -48,9 +48,9 @@ announcementsRouter.post(
 
     if (auth.role === "TEACHER") {
       if (!courseId) return res.status(400).json({ message: "courseId is required for TEACHER" });
-      const course = await prisma.course.findUnique({ where: { id: courseId }, select: { teacherId: true } });
+      const course = await prisma.course.findUnique({ where: { id: courseId }, select: { teachers: { select: { id: true } } } });
       if (!course) return res.status(404).json({ message: "Course not found" });
-      if (course.teacherId !== auth.uid) return res.status(403).json({ message: "Forbidden" });
+      if (!course.teachers.some((t: any) => t.id === auth.uid)) return res.status(403).json({ message: "Forbidden" });
     }
 
     const announcement = await prisma.announcement.create({

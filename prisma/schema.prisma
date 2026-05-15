@@ -31,49 +31,61 @@ model User {
   attendanceRecords     Attendance[]
   auditLogs             AuditLog[]
   certificates          Certificate[]
-  teacherCourses        Course[]               @relation("TeacherCourses")
   enrollments           Enrollment[]
+  lessonProgress        LessonProgress[]
   notifications         Notification[]
   packageEnrollments    PackageEnrollment[]
   parentLinks           ParentStudentLink[]    @relation("ParentLinks")
   studentLinks          ParentStudentLink[]    @relation("StudentLinks")
   quizAttempts          QuizAttempt[]
   transactions          Transaction[]
-  lessonProgress        LessonProgress[]
+  teacherCourses        Course[]               @relation("TeacherCourses")
 }
 
 model Course {
-  id             String          @id @default(cuid())
+  id             String           @id @default(cuid())
   title          String
-  slug           String          @unique
+  slug           String           @unique
   description    String
   thumbnailUrl   String?
   category       String
-  level          CourseLevel     @default(BEGINNER)
-  price          Decimal         @default(0)
-  isPremium      Boolean         @default(false)
-  accessType     AccessType      @default(PREMIUM)
+  level          CourseLevel      @default(BEGINNER)
+  price          Decimal          @default(0)
+  isPremium      Boolean          @default(false)
+  accessType     AccessType       @default(PREMIUM)
   discountPrice  Decimal?
   duration       String?
-  language       String          @default("Indonesian")
+  language       String           @default("Indonesian")
   prerequisites  String?
   targetAudience String?
-  hasCertificate Boolean         @default(true)
-  requireExam    Boolean         @default(false)
-  status         CourseStatus    @default(DRAFT)
-  teacherId      String
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  hasCertificate Boolean          @default(true)
+  requireExam    Boolean          @default(false)
+  status         CourseStatus     @default(DRAFT)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
   announcements  Announcement[]
   assignments    Assignment[]
   certificates   Certificate[]
-  teacher        User            @relation("TeacherCourses", fields: [teacherId], references: [id])
-  enrollments    Enrollment[]
   chapters       Chapter[]
+  schedules      CourseSchedule[]
+  enrollments    Enrollment[]
   packageCourses PackageCourse[]
   progressTracks ProgressTrack[]
   quizzes        Quiz[]
   transactions   Transaction[]
+  teachers       User[]           @relation("TeacherCourses")
+}
+
+model CourseSchedule {
+  id          String   @id @default(cuid())
+  courseId    String
+  startTime   String
+  endTime     String
+  date        DateTime
+  meetingLink String?
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId])
 }
 
 model Package {
@@ -85,6 +97,7 @@ model Package {
   isActive           Boolean             @default(true)
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
+  durationInDays     Int                 @default(0)
   packageCourses     PackageCourse[]
   enrollments        PackageEnrollment[]
   transactions       Transaction[]

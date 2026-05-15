@@ -7,14 +7,24 @@ export const uploadRoot = path.resolve("uploads");
 mkdirSync(uploadRoot, { recursive: true });
 
 const allowedMimes = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
+const allowedExtensions = [".jpg", ".jpeg", ".png", ".webp", ".pdf"];
 
 export const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, uploadRoot),
-    filename: (_req, file, cb) => cb(null, `${randomUUID()}-${file.originalname}`),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase();
+      // Sanitize the original name to remove potential directory traversal or odd characters
+      const safeName = path.basename(file.originalname, ext).replace(/[^a-z0-9]/gi, "_").substring(0, 50);
+      cb(null, `${randomUUID()}-${safeName}${ext}`);
+    },
   }),
   fileFilter: (_req, file, cb) => {
-    if (allowedMimes.includes(file.mimetype)) {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const isMimeValid = allowedMimes.includes(file.mimetype);
+    const isExtValid = allowedExtensions.includes(ext);
+
+    if (isMimeValid && isExtValid) {
       cb(null, true);
     } else {
       cb(new Error("Invalid file type. Only JPG, PNG, WEBP, and PDF are allowed."));

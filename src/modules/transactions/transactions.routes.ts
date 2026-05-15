@@ -71,10 +71,14 @@ transactionsRouter.put(
             include: { packageCourses: true },
           });
           if (pkg) {
+            const expiresAt = pkg.defaultLessonLimit > 0
+              ? new Date(Date.now() + pkg.defaultLessonLimit * 24 * 60 * 60 * 1000)
+              : null;
+
             await txPrisma.packageEnrollment.upsert({
               where: { studentId_packageId: { studentId: tx.userId, packageId: tx.packageId } },
-              update: { status: "ACTIVE" },
-              create: { studentId: tx.userId, packageId: tx.packageId, status: "ACTIVE" },
+              update: { status: "ACTIVE", startedAt: new Date(), expiresAt },
+              create: { studentId: tx.userId, packageId: tx.packageId, status: "ACTIVE", expiresAt },
             });
             for (const pc of pkg.packageCourses) {
               await txPrisma.enrollment.upsert({
@@ -97,11 +101,11 @@ transactionsRouter.put(
         const user = await txPrisma.user.findUnique({ where: { id: tx.userId } });
         const pkg = tx.packageId ? await txPrisma.package.findUnique({ where: { id: tx.packageId } }) : null;
         const course = tx.courseId ? await txPrisma.course.findUnique({ where: { id: tx.courseId } }) : null;
-        
+
         if (user) {
           const itemName = pkg?.name || course?.title || "Materi Belajar";
-          const emailHtml = getPaymentSuccessTemplate(user.name, itemName);
-          
+          const emailHtml = getPaymentSuccessTemplate(user.name || "Siswa", itemName);
+
           // Kirim email secara background (tidak perlu await agar respon API cepat)
           sendEmail({
             to: user.email,

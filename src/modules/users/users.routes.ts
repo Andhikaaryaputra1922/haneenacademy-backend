@@ -84,9 +84,12 @@ usersRouter.get(
       const isExpired = latestEnrollment
         ? latestEnrollment.expiresAt !== null && latestEnrollment.expiresAt <= now
         : null;
-      const daysRemaining = latestEnrollment?.expiresAt
-        ? Math.max(0, Math.ceil((latestEnrollment.expiresAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)))
-        : null;
+      let daysRemaining = null;
+      if (latestEnrollment?.expiresAt) {
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        const expireDate = new Date(latestEnrollment.expiresAt.getFullYear(), latestEnrollment.expiresAt.getMonth(), latestEnrollment.expiresAt.getDate());
+        daysRemaining = Math.max(0, Math.round((expireDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)));
+      }
 
       return {
         id: u.id,

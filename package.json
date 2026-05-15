@@ -9,7 +9,8 @@
     "start": "node dist/index.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
-    "prisma:seed": "prisma db seed"
+    "prisma:seed": "prisma db seed",
+    "maintenance": "tsx src/scripts/maintenance.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
@@ -17,7 +18,9 @@
     "cookie-parser": "^1.4.7",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
+    "express-rate-limit": "^8.5.1",
     "google-auth-library": "^10.6.2",
+    "helmet": "^8.1.0",
     "jose": "^6.2.3",
     "midtrans-client": "^1.4.3",
     "multer": "^2.0.2",

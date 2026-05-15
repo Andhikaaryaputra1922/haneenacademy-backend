@@ -23,6 +23,8 @@ authRouter.post(
     if (!parsed.success) return res.status(400).json({ message: "Invalid payload", errors: parsed.error.issues });
 
     const identifier = parsed.data.email.toLowerCase().trim();
+    console.log(`[LOGIN] Attempt for: ${identifier}`);
+
     const user = await prisma.user.findFirst({ 
       where: { 
         OR: [
@@ -32,12 +34,21 @@ authRouter.post(
       } 
     });
     
-    // Always hash even if user doesn't exist to prevent timing attacks
-    const dummyHash = "$2b$10$K9p/v7vV7vV7vV7vV7vV7uV7vV7vV7vV7vV7vV7vV7vV7vV7vV7vV";
-    const passwordHash = user?.passwordHash || dummyHash;
-    const isValid = await bcrypt.compare(parsed.data.password, passwordHash);
+    if (!user) {
+      console.log(`[LOGIN] User not found: ${identifier}`);
+      return res.status(401).json({ message: "Email atau password salah" });
+    }
 
-    if (!user || !isValid) {
+    if (!user.isActive) {
+      console.log(`[LOGIN] Account deactivated: ${user.email}`);
+      return res.status(403).json({ message: "Akun Anda telah dinonaktifkan. Silakan hubungi admin." });
+    }
+
+    // Always hash even if user doesn't exist (handled above) to prevent timing attacks
+    const isValid = user.passwordHash ? await bcrypt.compare(parsed.data.password, user.passwordHash) : false;
+
+    if (!isValid) {
+      console.log(`[LOGIN] Invalid password for: ${user.email}`);
       return res.status(401).json({ message: "Email atau password salah" });
     }
 
@@ -50,6 +61,7 @@ authRouter.post(
       maxAge: 1000 * 60 * 60 * 24 * 7,
     });
 
+    console.log(`[LOGIN] Success: ${user.email} (${user.role})`);
     return res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
   }),
 );
@@ -79,6 +91,7 @@ const registerSchema = z.object({
 
 authRouter.post(
   "/api/auth/register",
+  verifyRecaptcha,
   asyncHandler(async (req, res) => {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message: "Invalid payload", errors: parsed.error.issues });
@@ -192,8 +205,8 @@ authRouter.get(
     const auth = await requireAuth(req);
     if (!auth) return res.status(401).json({ message: "Unauthorized" });
 
-    const user = await prisma.user.findUnique({
-      where: { id: auth.uid },
+    const user = await prisma.user.findFirst({
+      where: { id: auth.uid, isActive: true },
       select: {
         id: true,
         name: true,

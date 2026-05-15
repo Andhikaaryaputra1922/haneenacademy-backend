@@ -12,7 +12,7 @@ coursesRouter.get(
   "/api/courses",
   asyncHandler(async (req, res) => {
     const { category, level, status } = req.query;
-    
+
     const courses = await prisma.course.findMany({
       where: {
         ...(category && { category: String(category) }),
@@ -20,8 +20,8 @@ coursesRouter.get(
         ...(status && { status: String(status) as any }),
       },
       include: {
-        teacher: { select: { id: true, name: true, email: true } },
-        _count: { select: { chapters: true, enrollments: true } }, // Verify: chapters is now countable
+        teachers: { where: { isActive: true }, select: { id: true, name: true, email: true } },
+        _count: { select: { chapters: true, enrollments: true } },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -41,40 +41,54 @@ coursesRouter.post(
     }
 
     const schema = z.object({
-      title: z.string().min(3),
-      slug: z.string().min(3),
+      title:       z.string().min(3),
+      slug:        z.string().min(3),
       description: z.string().min(10),
-      category: z.string(),
-      level: z.enum(["BEGINNER", "INTERMEDIATE", "ADVANCED"]).default("BEGINNER"),
-      price: z.coerce.number().nonnegative().default(0),
-      discountPrice: z.coerce.number().nonnegative().optional(),
-      accessType: z.enum(["FREE", "PREMIUM", "SUBSCRIPTION", "PRIVATE"]).default("PREMIUM"),
-      duration: z.string().optional(),
-      language: z.string().default("Indonesian"),
-      prerequisites: z.string().optional(),
-      targetAudience: z.string().optional(),
-      hasCertificate: z.coerce.boolean().default(true),
-      requireExam: z.coerce.boolean().default(false),
+      category:    z.string(),
+      level:       z.enum(["BEGINNER", "INTERMEDIATE", "ADVANCED"]).default("BEGINNER"),
+      teacherIds: z.preprocess((val) => {
+        if (typeof val === 'string') {
+          try { return JSON.parse(val); } catch { return [val]; }
+        }
+        return val;
+      }, z.array(z.string()).optional()),
     });
 
     const parsed = schema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ errors: parsed.error.issues });
 
     const thumbnailUrl = req.file ? `/uploads/${req.file.filename}` : null;
-    const teacherId = auth.role === "TEACHER" ? auth.uid : (req.body.teacherId || auth.uid);
+
+    // Tentukan siapa gurunya:
+    // - Jika TEACHER login sendiri → dirinya otomatis jadi guru
+    // - Jika ADMIN → pakai teacherIds yang dikirim dari form
+    const teacherIds: string[] =
+      auth.role === "TEACHER"
+        ? [auth.uid]
+        : (parsed.data.teacherIds ?? []);
 
     const course = await prisma.course.create({
       data: {
-        ...parsed.data,
+        title:       parsed.data.title,
+        slug:        parsed.data.slug,
+        description: parsed.data.description,
+        category:    parsed.data.category,
+        level:       parsed.data.level,
         thumbnailUrl,
-        teacherId,
         status: "DRAFT",
+        teachers: {
+          connect: teacherIds.map(id => ({ id })),
+        },
+      },
+      include: {
+        teachers: { where: { isActive: true }, select: { id: true, name: true } },
       },
     });
 
     return res.status(201).json({ course });
   }),
 );
+
 
 // GET /api/courses/:courseId - Get full course details
 coursesRouter.get(
@@ -84,7 +98,7 @@ coursesRouter.get(
     const course = await prisma.course.findUnique({
       where: { id: courseId },
       include: {
-        teacher: { select: { id: true, name: true, email: true, bio: true, image: true } },
+        teachers: { where: { isActive: true }, select: { id: true, name: true, email: true, bio: true, image: true } },
         chapters: {
           orderBy: { orderNumber: "asc" },
           include: {
@@ -202,7 +216,7 @@ coursesRouter.put(
 
     const id = req.params.id as string;
     const { status } = req.body;
-    
+
     if (!status || !["DRAFT", "PUBLISHED", "ARCHIVED"].includes(status)) {
       return res.status(400).json({ message: "Invalid status" });
     }
@@ -216,7 +230,59 @@ coursesRouter.put(
   })
 );
 
-// PUT /api/admin/courses/:id/teacher
+// PUT /api/admin/courses/:id - Full update with multi-teacher support
+coursesRouter.put(
+  "/api/admin/courses/:id",
+  upload.single("thumbnail"),
+  asyncHandler(async (req, res) => {
+    const auth = await requireAuth(req);
+    if (!auth || auth.role !== "ADMIN") return res.status(403).json({ message: "Forbidden" });
+
+    const id = req.params.id as string;
+    
+    const schema = z.object({
+      title: z.string().min(3).optional(),
+      slug: z.string().min(3).optional(),
+      description: z.string().min(10).optional(),
+      category: z.string().optional(),
+      teacherIds: z.preprocess((val) => {
+        if (typeof val === 'string') {
+          try { return JSON.parse(val); } catch { return [val]; }
+        }
+        return val;
+      }, z.array(z.string()).optional()),
+    });
+
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ errors: parsed.error.issues });
+
+    const { title, slug, description, category, teacherIds } = parsed.data;
+
+    const updateData: any = {
+      ...(title && { title }),
+      ...(slug && { slug }),
+      ...(description && { description }),
+      ...(category && { category }),
+      ...(teacherIds && {
+        teachers: { set: teacherIds.map((tid: string) => ({ id: tid })) }
+      })
+    };
+
+    if (req.file) {
+      updateData.thumbnailUrl = `/uploads/${req.file.filename}`;
+    }
+
+    const updated = await prisma.course.update({
+      where: { id },
+      data: updateData,
+      include: { teachers: { where: { isActive: true }, select: { id: true, name: true } } }
+    });
+
+    return res.json({ course: updated });
+  })
+);
+
+// PUT /api/admin/courses/:id/teacher (legacy single teacher)
 coursesRouter.put(
   "/api/admin/courses/:id/teacher",
   asyncHandler(async (req, res) => {
@@ -228,7 +294,11 @@ coursesRouter.put(
 
     const updated = await prisma.course.update({
       where: { id },
-      data: { teacherId: teacherId || null }
+      data: {
+        teachers: teacherId
+          ? { set: [{ id: teacherId }] }
+          : { set: [] }
+      }
     });
 
     return res.json({ course: updated });
