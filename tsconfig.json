@@ -12,6 +12,6 @@
     "moduleResolution": "NodeNext",
     "types": ["node"]                                    /* Memberitahu TS untuk memakai tipe Node.js */
   },
-  "include": ["**/*.ts"],                                /* Sertakan semua file .ts */
+  "include": ["src/**/*.ts", "api/**/*.ts"],                                /* Sertakan hanya folder src dan api */
   "exclude": ["node_modules"]                            /* Abaikan folder node_modules */
 }

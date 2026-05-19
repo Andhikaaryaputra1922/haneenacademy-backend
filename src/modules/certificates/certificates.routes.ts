@@ -216,7 +216,7 @@ certificatesRouter.patch(
     const pdfUrl = `/uploads/${req.file.filename}`;
 
     const cert = await prisma.certificate.update({
-      where: { id },
+      where: { id: id as string },
       data: { pdfUrl },
       include: {
         user: { select: { id: true, name: true, email: true } },
