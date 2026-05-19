@@ -7,13 +7,32 @@ async function main() {
   const passwordHash = await bcrypt.hash("password123", 10);
 
   console.log("Membersihkan database...");
+  await prisma.auditLog.deleteMany();
+  await prisma.notification.deleteMany();
+  await prisma.transaction.deleteMany();
+  await prisma.parentStudentLink.deleteMany();
+  await prisma.progressTrack.deleteMany();
+  await prisma.lessonNote.deleteMany();
+  await prisma.lessonBookmark.deleteMany();
+  await prisma.certificate.deleteMany();
+  await prisma.attendance.deleteMany();
+  await prisma.announcement.deleteMany();
+  await prisma.quizAttempt.deleteMany();
+  await prisma.quizQuestion.deleteMany();
+  await prisma.quiz.deleteMany();
   await prisma.assignmentSubmission.deleteMany();
   await prisma.assignmentAttachment.deleteMany();
   await prisma.assignment.deleteMany();
   await prisma.enrollment.deleteMany();
-  await prisma.batch.deleteMany();
+  await prisma.packageEnrollment.deleteMany();
+  await prisma.packageCourse.deleteMany();
+  await prisma.package.deleteMany();
+  await prisma.lessonProgress.deleteMany();
+  await prisma.lesson.deleteMany();
+  await prisma.chapter.deleteMany();
   await prisma.courseSchedule.deleteMany();
   await prisma.course.deleteMany();
+  await prisma.batch.deleteMany();
   await prisma.user.deleteMany();
 
   console.log("Membuat Admin...");
