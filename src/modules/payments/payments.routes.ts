@@ -60,8 +60,19 @@ paymentsRouter.post(
     const user = await prisma.user.findUnique({ where: { id: auth.uid } });
     if (!user) return res.status(404).json({ message: "User not found" });
 
-    const pkg = await prisma.package.findUnique({ where: { id: parsed.data.packageId } });
+    const pkg = await prisma.package.findUnique({
+      where: { id: parsed.data.packageId },
+      include: { batch: { include: { _count: { select: { enrollments: true } } } } }
+    });
     if (!pkg) return res.status(404).json({ message: "Package not found" });
+
+    if (pkg.batch && pkg.batch.maxStudents > 0) {
+      // Perkiraan sisa kuota. Harus ambil dari _count.enrollments
+      const enrolled = await prisma.packageEnrollment.count({ where: { package: { batchId: pkg.batchId } } });
+      if (enrolled >= pkg.batch.maxStudents) {
+        return res.status(400).json({ message: "Batch is full" });
+      }
+    }
 
     if (pkg.price.toNumber() === 0) {
       // Jika harga 0, langsung aktifkan (opsional)
@@ -184,8 +195,8 @@ paymentsRouter.post(
             for (const pc of pkg.packageCourses) {
               await txPrisma.enrollment.upsert({
                 where: { studentId_courseId: { studentId: tx.userId, courseId: pc.courseId } },
-                update: { status: "ACTIVE" },
-                create: { studentId: tx.userId, courseId: pc.courseId, status: "ACTIVE" }
+                update: { status: "ACTIVE", batchId: pkg.batchId },
+                create: { studentId: tx.userId, courseId: pc.courseId, batchId: pkg.batchId, status: "ACTIVE" }
               });
             }
           }
@@ -227,8 +238,18 @@ paymentsRouter.post(
     const { packageId } = req.body;
     if (!packageId) return res.status(400).json({ message: "Package ID is required" });
 
-    const pkg = await prisma.package.findUnique({ where: { id: packageId } });
+    const pkg = await prisma.package.findUnique({
+      where: { id: packageId },
+      include: { batch: true }
+    });
     if (!pkg) return res.status(404).json({ message: "Package not found" });
+
+    if (pkg.batch && pkg.batch.maxStudents > 0) {
+      const enrolled = await prisma.packageEnrollment.count({ where: { package: { batchId: pkg.batchId } } });
+      if (enrolled >= pkg.batch.maxStudents) {
+        return res.status(400).json({ message: "Batch is full" });
+      }
+    }
 
     const proofFile = req.file;
     if (!proofFile) return res.status(400).json({ message: "Proof of payment is required" });
@@ -259,12 +280,19 @@ paymentsRouter.post(
     const { packageId } = req.body;
     const pkg = await prisma.package.findUnique({
       where: { id: packageId },
-      include: { packageCourses: true },
+      include: { packageCourses: true, batch: true },
     });
 
     if (!pkg) return res.status(404).json({ message: "Package not found" });
     if (pkg.price.toNumber() !== 0) {
       return res.status(400).json({ message: "Package is not free" });
+    }
+
+    if (pkg.batch && pkg.batch.maxStudents > 0) {
+      const enrolled = await prisma.packageEnrollment.count({ where: { package: { batchId: pkg.batchId } } });
+      if (enrolled >= pkg.batch.maxStudents) {
+        return res.status(400).json({ message: "Batch is full" });
+      }
     }
 
     // Auto-enroll
@@ -296,8 +324,8 @@ paymentsRouter.post(
       for (const pc of pkg.packageCourses) {
         await txPrisma.enrollment.upsert({
           where: { studentId_courseId: { studentId: auth.uid, courseId: pc.courseId } },
-          update: { status: "ACTIVE" },
-          create: { studentId: auth.uid, courseId: pc.courseId, status: "ACTIVE" },
+          update: { status: "ACTIVE", batchId: pkg.batchId },
+          create: { studentId: auth.uid, courseId: pc.courseId, batchId: pkg.batchId, status: "ACTIVE" },
         });
       }
     });

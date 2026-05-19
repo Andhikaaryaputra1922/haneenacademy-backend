@@ -3,8 +3,15 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import multer from "multer";
 
-export const uploadRoot = path.resolve("uploads");
-mkdirSync(uploadRoot, { recursive: true });
+export const uploadRoot = process.env.VERCEL 
+  ? path.join("/tmp", "uploads") 
+  : path.resolve("uploads");
+
+try {
+  mkdirSync(uploadRoot, { recursive: true });
+} catch (error) {
+  console.warn("Could not create uploads directory:", error);
+}
 
 const allowedMimes = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
 const allowedExtensions = [".jpg", ".jpeg", ".png", ".webp", ".pdf"];

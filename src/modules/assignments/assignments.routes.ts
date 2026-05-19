@@ -4,6 +4,7 @@ import { EnrollmentStatus } from "@prisma/client";
 import { prisma } from "../../prisma.js";
 import { asyncHandler } from "../../middlewares/async.js";
 import { ensureCourseEditableByUser, ensureStudentEnrolledInCourse, requireAuth, requireRole } from "../../middlewares/auth.js";
+import { upload } from "../../uploads.js";
 
 export const assignmentsRouter = Router();
 
@@ -14,15 +15,20 @@ const attachmentSchema = z.object({
 
 const createAssignmentSchema = z.object({
   courseId: z.string().min(1),
+  batchId: z.string().optional(),
   title: z.string().min(3),
   description: z.string().min(3),
   dueDate: z.string().min(1),
-  maxScore: z.number().int().min(1).default(100),
+  maxScore: z.coerce.number().int().min(1).default(100),
   attachments: z.array(attachmentSchema).optional(),
+  linkUrl: z.string().optional(),
+  publishedAt: z.string().optional(),
+  isActive: z.coerce.boolean().optional(),
 });
 
 assignmentsRouter.post(
   "/api/assignments",
+  upload.single("file"),
   asyncHandler(async (req, res) => {
     const auth = await requireAuth(req);
     if (!auth) return res.status(401).json({ message: "Unauthorized" });
@@ -40,14 +46,41 @@ assignmentsRouter.post(
 
     const result = await prisma.$transaction(async (tx) => {
       const assignment = await tx.assignment.create({
-        data: { courseId: parsed.data.courseId, title: parsed.data.title, description: parsed.data.description, dueDate, maxScore: parsed.data.maxScore },
+        data: {
+          courseId: parsed.data.courseId,
+          batchId: parsed.data.batchId ?? null,
+          title: parsed.data.title,
+          description: parsed.data.description,
+          dueDate,
+          maxScore: parsed.data.maxScore,
+          isActive: parsed.data.isActive ?? true,
+          publishedAt: parsed.data.publishedAt ? new Date(parsed.data.publishedAt) : new Date(),
+        },
         include: { course: { select: { id: true, title: true } }, attachments: { orderBy: { createdAt: "asc" } } },
       });
 
-      const attachments = (parsed.data.attachments ?? []).filter((a) => typeof a.url === "string" && a.url.trim().length > 0);
-      if (attachments.length > 0) {
+      const attachments = [...(parsed.data.attachments ?? [])];
+      
+      // Handle file from multer
+      if (req.file) {
+        attachments.push({
+          title: req.file.originalname,
+          url: `/uploads/${req.file.filename}`
+        });
+      }
+
+      // Handle linkUrl from body
+      if (parsed.data.linkUrl) {
+        attachments.push({
+          title: "Link Referensi",
+          url: parsed.data.linkUrl
+        });
+      }
+
+      const validAttachments = attachments.filter((a) => typeof a.url === "string" && a.url.trim().length > 0);
+      if (validAttachments.length > 0) {
         await tx.assignmentAttachment.createMany({
-          data: attachments.map((a) => ({ assignmentId: assignment.id, title: a.title?.trim() ? a.title.trim() : null, url: a.url.trim() })),
+          data: validAttachments.map((a) => ({ assignmentId: assignment.id, title: a.title?.trim() ? a.title.trim() : null, url: a.url.trim() })),
         });
       }
 
@@ -71,19 +104,66 @@ assignmentsRouter.get(
 
     const courseId = typeof req.query.courseId === "string" ? req.query.courseId : undefined;
 
-    const where =
-      auth.role === "STUDENT"
-        ? {
-            ...(courseId ? { courseId } : {}),
-            course: { enrollments: { some: { studentId: auth.uid, status: EnrollmentStatus.ACTIVE } } },
-          }
-        : auth.role === "TEACHER"
-          ? { ...(courseId ? { courseId } : {}), course: { teachers: { some: { id: auth.uid } } } }
-          : { ...(courseId ? { courseId } : {}) };
+    let where: Record<string, unknown> = {};
+
+    if (auth.role === "STUDENT") {
+      // Ambil semua batch yang siswa ini terdaftar
+      const enrollments = await prisma.enrollment.findMany({
+        where: { studentId: auth.uid, status: EnrollmentStatus.ACTIVE },
+        select: { courseId: true, batchId: true },
+      });
+
+      const courseIds = enrollments.map((e) => e.courseId);
+      const batchIds = enrollments.map((e) => e.batchId).filter(Boolean) as string[];
+
+      // Jika siswa tidak terdaftar di kursus manapun, kembalikan array kosong langsung
+      if (courseIds.length === 0) {
+        return res.json({ assignments: [] });
+      }
+
+      // Bangun kondisi isolasi batch:
+      // Tampilkan tugas jika:
+      // (1) tugas tanpa batch dari kursus yang diikuti, ATAU
+      // (2) tugas dengan batch yang sesuai dengan enrollment siswa
+      const batchCondition = batchIds.length > 0
+        ? [
+            { courseId: { in: courseIds }, batchId: null },
+            { batchId: { in: batchIds } },
+          ]
+        : [
+            { courseId: { in: courseIds }, batchId: null },
+          ];
+
+      where = {
+        isActive: true,
+        AND: [
+          {
+            OR: [
+              { publishedAt: null },
+              { publishedAt: { lte: new Date() } },
+            ],
+          },
+          { OR: batchCondition },
+        ],
+        ...(courseId ? { courseId } : {}),
+      };
+    } else if (auth.role === "TEACHER") {
+      where = {
+        ...(courseId ? { courseId } : {}),
+        course: { teachers: { some: { id: auth.uid } } },
+      };
+    }
+    // ADMIN: tidak ada filter
 
     const assignments = await prisma.assignment.findMany({
       where,
-      include: { course: { select: { id: true, title: true } } },
+      include: {
+        course: { select: { id: true, title: true } },
+        batch: { select: { id: true, name: true } },
+        ...(auth.role === "STUDENT"
+          ? { submissions: { where: { studentId: auth.uid }, select: { id: true, status: true, score: true } } }
+          : {}),
+      },
       orderBy: { createdAt: "desc" },
     });
 
@@ -123,6 +203,7 @@ const submitAssignmentSchema = z.object({
 
 assignmentsRouter.post(
   "/api/assignments/:assignmentId/submit",
+  upload.array("files"),
   asyncHandler(async (req, res) => {
     const auth = await requireAuth(req);
     if (!auth) return res.status(401).json({ message: "Unauthorized" });
@@ -135,16 +216,30 @@ assignmentsRouter.post(
     const enrolled = await ensureStudentEnrolledInCourse(auth.uid, assignment.courseId);
     if (!enrolled) return res.status(403).json({ message: "Forbidden" });
 
-    const parsed = submitAssignmentSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ message: "Invalid payload", errors: parsed.error.issues });
+    let submissionUrl = "";
+    
+    // Handle files from multer
+    if (req.files && Array.isArray(req.files) && req.files.length > 0) {
+      submissionUrl = req.files.map((f: any) => `/uploads/${f.filename}`).join(",");
+    } else {
+      // Fallback to body if no files (e.g. legacy or just a link)
+      const parsed = submitAssignmentSchema.safeParse(req.body);
+      if (parsed.success) {
+        submissionUrl = parsed.data.submissionUrl;
+      }
+    }
+
+    if (!submissionUrl) {
+      return res.status(400).json({ message: "File atau link submission wajib ada" });
+    }
 
     const submission = await prisma.assignmentSubmission.upsert({
       where: { assignmentId_studentId: { assignmentId, studentId: auth.uid } },
-      update: { submissionUrl: parsed.data.submissionUrl, submittedAt: new Date(), status: "SUBMITTED" },
+      update: { submissionUrl, submittedAt: new Date(), status: "SUBMITTED" },
       create: {
         assignmentId,
         studentId: auth.uid,
-        submissionUrl: parsed.data.submissionUrl,
+        submissionUrl,
         status: "SUBMITTED",
       },
     });
@@ -202,7 +297,7 @@ assignmentsRouter.get(
 );
 
 const gradeSubmissionSchema = z.object({
-  score: z.number().min(0).max(100).optional(),
+  score: z.number().min(0).optional(),
   feedback: z.string().optional(),
   status: z.enum(["SUBMITTED", "GRADED", "REVISION_REQUESTED"]).optional(),
 });
@@ -253,11 +348,13 @@ const updateAssignmentSchema = z.object({
   title: z.string().min(3).optional(),
   description: z.string().min(3).optional(),
   dueDate: z.string().min(1).optional(),
-  maxScore: z.number().int().min(1).optional(),
+  maxScore: z.coerce.number().int().min(1).optional(),
+  linkUrl: z.string().optional(),
 });
 
 assignmentsRouter.patch(
   "/api/assignments/:assignmentId",
+  upload.single("file"),
   asyncHandler(async (req, res) => {
     const auth = await requireAuth(req);
     if (!auth) return res.status(401).json({ message: "Unauthorized" });
@@ -277,14 +374,45 @@ assignmentsRouter.patch(
     const dueDate = parsed.data.dueDate ? new Date(parsed.data.dueDate) : undefined;
     if (dueDate && Number.isNaN(dueDate.getTime())) return res.status(400).json({ message: "Invalid dueDate" });
 
-    const updated = await prisma.assignment.update({
-      where: { id: assignmentId },
-      data: {
-        ...parsed.data,
-        courseId: nextCourseId,
-        ...(dueDate ? { dueDate } : {}),
-      },
-      include: { course: { select: { id: true, title: true } }, attachments: { orderBy: { createdAt: "asc" } } },
+    const updated = await prisma.$transaction(async (tx) => {
+      const updatedAssignment = await tx.assignment.update({
+        where: { id: assignmentId },
+        data: {
+          title: parsed.data.title,
+          description: parsed.data.description,
+          maxScore: parsed.data.maxScore,
+          courseId: nextCourseId,
+          ...(dueDate ? { dueDate } : {}),
+        },
+      });
+
+      // Handle new attachments
+      const newAttachments = [];
+      if (req.file) {
+        newAttachments.push({
+          assignmentId,
+          title: req.file.originalname,
+          url: `/uploads/${req.file.filename}`
+        });
+      }
+      if (parsed.data.linkUrl) {
+        newAttachments.push({
+          assignmentId,
+          title: "Link Referensi",
+          url: parsed.data.linkUrl
+        });
+      }
+
+      if (newAttachments.length > 0) {
+        await tx.assignmentAttachment.createMany({
+          data: newAttachments
+        });
+      }
+
+      return await tx.assignment.findUnique({
+        where: { id: assignmentId },
+        include: { course: { select: { id: true, title: true } }, attachments: { orderBy: { createdAt: "asc" } } },
+      });
     });
 
     return res.json({ assignment: updated });

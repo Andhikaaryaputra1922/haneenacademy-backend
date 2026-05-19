@@ -17,6 +17,11 @@ packagesRouter.get(
     const packages = await prisma.package.findMany({
       where: { isActive: true },
       include: {
+        batch: {
+          include: {
+            _count: { select: { enrollments: true } }
+          }
+        },
         packageCourses: {
           include: {
             course: {
@@ -44,6 +49,11 @@ packagesRouter.get(
     const pkg = await prisma.package.findUnique({
       where: { id: req.params.id as string, isActive: true },
       include: {
+        batch: {
+          include: {
+            _count: { select: { enrollments: true } }
+          }
+        },
         packageCourses: {
           include: {
             course: {
@@ -71,11 +81,13 @@ packagesRouter.get(
 
 const packageSchema = z.object({
   name:           z.string().min(2),
+  batchId:        z.string().min(1, "Batch wajib dipilih"),
   description:    z.string().optional(),
   price:          z.coerce.number().nonnegative(),
   defaultLessonLimit: z.coerce.number().int().nonnegative().default(0), // 0 = selamanya
   isActive:       z.coerce.boolean().optional().default(true),
   courseIds:      z.array(z.string()).optional().default([]),
+  classSchedule:  z.string().optional(),
 });
 
 // POST /api/admin/packages — Buat paket baru
@@ -88,24 +100,35 @@ packagesRouter.post(
     const parsed = packageSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ errors: parsed.error.issues });
 
-    const { courseIds, ...data } = parsed.data;
+    const { courseIds, batchId, ...data } = parsed.data;
+    
+    // Check for unique name
+    const existing = await prisma.package.findUnique({ where: { name: data.name } });
+    if (existing) return res.status(400).json({ message: `Nama paket "${data.name}" sudah ada. Gunakan nama lain.` });
 
-    const pkg = await prisma.package.create({
-      data: {
-        ...data,
-        packageCourses: {
-          create: courseIds.map((id) => ({ courseId: id })),
-        },
-      },
-      include: {
-        packageCourses: {
-          include: {
-            course: {
-              include: { teachers: { where: { isActive: true }, select: { id: true, name: true } } },
-            },
-          },
-        },
-      },
+    const pkg = await prisma.$transaction(async (tx) => {
+      const p = await tx.package.create({ data: { ...data, batchId } });
+
+      for (const courseId of courseIds) {
+        await tx.packageCourse.create({
+          data: {
+            packageId: p.id,
+            courseId,
+          }
+        });
+      }
+
+      return tx.package.findUnique({
+        where: { id: p.id },
+        include: {
+          batch: true,
+          packageCourses: {
+            include: {
+              course: { include: { teachers: { where: { isActive: true }, select: { id: true, name: true } } } },
+            }
+          }
+        }
+      });
     });
 
     return res.status(201).json({ package: pkg });
@@ -122,6 +145,7 @@ packagesRouter.get(
     const packages = await prisma.package.findMany({
       orderBy: { createdAt: "desc" },
       include: {
+        batch: true,
         packageCourses: {
           include: {
             course: {
@@ -146,6 +170,7 @@ packagesRouter.get(
     const pkg = await prisma.package.findUnique({
       where: { id: req.params.id as string },
       include: {
+        batch: true,
         packageCourses: {
           include: {
             course: {
@@ -171,29 +196,36 @@ packagesRouter.put(
     const parsed = packageSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ errors: parsed.error.issues });
 
-    const { courseIds, ...data } = parsed.data;
+    const { courseIds, batchId, ...data } = parsed.data;
     const id = req.params.id as string;
 
-    // Hapus semua relasi mapel lama, lalu buat ulang sesuai courseIds baru
-    await prisma.packageCourse.deleteMany({ where: { packageId: id } });
+    // Check for unique name (excluding self)
+    const existing = await prisma.package.findFirst({ 
+      where: { name: data.name, id: { not: id } } 
+    });
+    if (existing) return res.status(400).json({ message: `Nama paket "${data.name}" sudah ada. Gunakan nama lain.` });
 
-    const updated = await prisma.package.update({
-      where: { id },
-      data: {
-        ...data,
-        packageCourses: {
-          create: courseIds.map((cid) => ({ courseId: cid })),
-        },
-      },
-      include: {
-        packageCourses: {
-          include: {
-            course: {
-              include: { teachers: { where: { isActive: true }, select: { id: true, name: true } } },
-            },
-          },
-        },
-      },
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.packageCourse.deleteMany({ where: { packageId: id } });
+      await tx.package.update({ where: { id }, data: { ...data, batchId } });
+
+      for (const ac of courseIds) {
+        await tx.packageCourse.create({
+          data: { packageId: id, courseId: ac }
+        });
+      }
+
+      return tx.package.findUnique({
+        where: { id },
+        include: {
+          batch: true,
+          packageCourses: {
+            include: {
+              course: { include: { teachers: { where: { isActive: true }, select: { id: true, name: true } } } },
+            }
+          }
+        }
+      });
     });
 
     return res.json({ package: updated });

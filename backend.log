@@ -1,0 +1,2 @@
+◇ injected env (0) from .env // tip: ⌘ override existing { override: true }
+Backend listening on :4000

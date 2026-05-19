@@ -61,6 +61,7 @@ model Course {
   hasCertificate Boolean          @default(true)
   requireExam    Boolean          @default(false)
   status         CourseStatus     @default(DRAFT)
+  courseType     CourseType       @default(RECORDED)
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   announcements  Announcement[]
@@ -74,23 +75,53 @@ model Course {
   quizzes        Quiz[]
   transactions   Transaction[]
   teachers       User[]           @relation("TeacherCourses")
+  attendances    Attendance[]
 }
 
 model CourseSchedule {
   id          String   @id @default(cuid())
   courseId    String
-  startTime   String
-  endTime     String
-  date        DateTime
-  meetingLink String?
+  batchId     String?
+  topic           String?
+  startTime       String
+  endTime         String
+  date            DateTime
+  meetingLink     String?
+  isAttendanceOpen Boolean @default(false)
+  attendanceClosedAt DateTime?
+
   course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  batch       Batch?   @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  attendances Attendance[]
 
   @@index([courseId])
+  @@index([batchId])
+}
+
+model Batch {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  description String?
+  startDate   DateTime?
+  endDate     DateTime?
+  maxStudents Int          @default(50)
+  isActive    Boolean      @default(true)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  packages    Package[]
+  enrollments Enrollment[]
+  assignments Assignment[]
+  quizzes     Quiz[]
+  lessons     Lesson[]
+  schedules   CourseSchedule[]
+  attendances Attendance[]
 }
 
 model Package {
   id                 String              @id @default(cuid())
   name               String              @unique
+  batchId            String
   description        String?
   price              Decimal             @default(0)
   defaultLessonLimit Int                 @default(0)
@@ -98,9 +129,15 @@ model Package {
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   durationInDays     Int                 @default(0)
+  classSchedule      String?             // e.g. "Pagi: 08:00-10:00, Malam: 19:00-21:00"
+
+  batch              Batch               @relation(fields: [batchId], references: [id], onDelete: Cascade)
   packageCourses     PackageCourse[]
   enrollments        PackageEnrollment[]
   transactions       Transaction[]
+  certificates       Certificate[]
+
+  @@index([batchId])
 }
 
 model PackageCourse {
@@ -108,7 +145,7 @@ model PackageCourse {
   courseId    String
   lessonLimit Int?
   course      Course  @relation(fields: [courseId], references: [id])
-  package     Package @relation(fields: [packageId], references: [id])
+  package     Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
 
   @@id([packageId, courseId])
   @@index([courseId])
@@ -121,7 +158,7 @@ model PackageEnrollment {
   status    PackageEnrollmentStatus @default(ACTIVE)
   startedAt DateTime                @default(now())
   expiresAt DateTime?
-  package   Package                 @relation(fields: [packageId], references: [id])
+  package   Package                 @relation(fields: [packageId], references: [id], onDelete: Cascade)
   student   User                    @relation(fields: [studentId], references: [id])
 
   @@unique([studentId, packageId])
@@ -159,12 +196,15 @@ model Lesson {
   status            String           @default("PUBLISHED")
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
+  batchId           String?
   chapter           Chapter          @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  batch             Batch?           @relation(fields: [batchId], references: [id], onDelete: Cascade)
   bookmarks         LessonBookmark[]
   notes             LessonNote[]
   progress          LessonProgress[]
 
   @@index([chapterId])
+  @@index([batchId])
 }
 
 model LessonProgress {
@@ -192,24 +232,33 @@ model Enrollment {
   progress    Float            @default(0)
   enrolledAt  DateTime         @default(now())
   completedAt DateTime?
+  batchId     String?
   course      Course           @relation(fields: [courseId], references: [id])
+  batch       Batch?           @relation(fields: [batchId], references: [id], onDelete: Cascade)
   student     User             @relation(fields: [studentId], references: [id])
 
   @@unique([studentId, courseId])
+  @@index([batchId])
 }
 
 model Assignment {
   id          String                 @id @default(cuid())
   courseId    String
+  batchId     String?
   title       String
   description String
   dueDate     DateTime
   maxScore    Int                    @default(100)
+  isActive    Boolean                @default(true)
+  publishedAt DateTime?
   createdAt   DateTime               @default(now())
   updatedAt   DateTime               @updatedAt
   course      Course                 @relation(fields: [courseId], references: [id])
+  batch       Batch?                 @relation(fields: [batchId], references: [id], onDelete: Cascade)
   attachments AssignmentAttachment[]
   submissions AssignmentSubmission[]
+
+  @@index([batchId])
 }
 
 model AssignmentAttachment {
@@ -242,6 +291,7 @@ model AssignmentSubmission {
 model Quiz {
   id           String         @id @default(cuid())
   courseId     String
+  batchId      String?
   title        String
   description  String?
   timeLimit    Int?
@@ -251,8 +301,11 @@ model Quiz {
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
   course       Course         @relation(fields: [courseId], references: [id])
+  batch        Batch?         @relation(fields: [batchId], references: [id], onDelete: Cascade)
   attempts     QuizAttempt[]
   questions    QuizQuestion[]
+
+  @@index([batchId])
 }
 
 model QuizQuestion {
@@ -291,26 +344,36 @@ model Announcement {
 }
 
 model Attendance {
-  id        String   @id @default(cuid())
-  studentId String
-  courseId  String
-  lessonId  String?
-  status    String
-  latitude  Float?
-  longitude Float?
-  checkedAt DateTime @default(now())
-  student   User     @relation(fields: [studentId], references: [id])
+  id          String   @id @default(cuid())
+  studentId   String
+  courseId    String
+  batchId     String?
+  scheduleId  String?
+  lessonId    String?
+  status      String   // HADIR, IZIN, ALPA, SAKIT
+  latitude    Float?
+  longitude   Float?
+  checkedAt   DateTime @default(now())
+  notes       String?
+
+  student     User            @relation(fields: [studentId], references: [id])
+  course      Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  batch       Batch?          @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  schedule    CourseSchedule? @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
 }
 
 model Certificate {
   id              String   @id @default(cuid())
   userId          String
-  courseId        String
+  courseId        String?
+  packageId       String?
   certificateCode String   @unique
   pdfUrl          String?
   issuedAt        DateTime @default(now())
-  course          Course   @relation(fields: [courseId], references: [id])
+  
   user            User     @relation(fields: [userId], references: [id])
+  course          Course?  @relation(fields: [courseId], references: [id])
+  package         Package? @relation(fields: [packageId], references: [id])
 }
 
 model LessonBookmark {
@@ -370,7 +433,7 @@ model Transaction {
   proofUrl    String?
   updatedAt   DateTime      @updatedAt
   course      Course?       @relation(fields: [courseId], references: [id])
-  package     Package?      @relation(fields: [packageId], references: [id])
+  package     Package?      @relation(fields: [packageId], references: [id], onDelete: SetNull)
   user        User          @relation(fields: [userId], references: [id])
 
   @@index([userId])
@@ -423,6 +486,12 @@ enum CourseStatus {
   DRAFT
   PUBLISHED
   ARCHIVED
+}
+
+enum CourseType {
+  RECORDED
+  LIVE
+  HYBRID
 }
 
 enum AccessType {

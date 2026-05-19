@@ -72,7 +72,16 @@ usersRouter.get(
             package: { select: { id: true, name: true, price: true } },
           },
           orderBy: { startedAt: "desc" },
-          take: 1,
+        },
+        enrollments: {
+          select: { course: { select: { title: true } }, enrolledAt: true, status: true },
+          orderBy: { enrolledAt: "desc" },
+        },
+        transactions: {
+          where: { status: "PAID" },
+          select: { id: true, amount: true, updatedAt: true, provider: true },
+          orderBy: { updatedAt: "desc" },
+          take: 5,
         },
       },
       orderBy: { createdAt: "desc" },
@@ -109,6 +118,8 @@ usersRouter.get(
           enrollments: u._count.enrollments,
           coursesTaught: u._count.teacherCourses,
         },
+        coursesList: u.enrollments.map((e) => e.course.title),
+        transactions: u.transactions,
         activePackage: latestEnrollment
           ? {
               name: latestEnrollment.package.name,

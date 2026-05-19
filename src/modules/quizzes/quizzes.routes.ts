@@ -11,6 +11,7 @@ export const quizzesRouter = Router();
 
 const createQuizSchema = z.object({
   courseId: z.string().min(1),
+  batchId: z.string().nullable().optional(),
   title: z.string().min(3),
   description: z.string().optional(),
   timeLimit: z.number().int().positive().optional(),
@@ -33,7 +34,7 @@ quizzesRouter.post(
     if (!course) return res.status(404).json({ message: "Course not found" });
     if (auth.role === "TEACHER" && !course.teachers.some((t: any) => t.id === auth.uid)) return res.status(403).json({ message: "Forbidden" });
 
-    const quiz = await prisma.quiz.create({ data: parsed.data });
+    const quiz = await prisma.quiz.create({ data: { ...parsed.data, batchId: parsed.data.batchId || null } });
     return res.status(201).json({ quiz });
   }),
 );
@@ -103,15 +104,34 @@ quizzesRouter.get(
 
     const courseId = typeof req.query.courseId === "string" ? req.query.courseId : undefined;
 
-    const where =
-      auth.role === "STUDENT"
-        ? {
-            ...(courseId ? { courseId } : {}),
-            course: { enrollments: { some: { studentId: auth.uid, status: EnrollmentStatus.ACTIVE } } },
-          }
-        : auth.role === "TEACHER"
-          ? { ...(courseId ? { courseId } : {}), course: { teachers: { some: { id: auth.uid } } } }
-          : { ...(courseId ? { courseId } : {}) };
+    let where: Record<string, unknown> = {};
+
+    if (auth.role === "STUDENT") {
+      const enrollments = await prisma.enrollment.findMany({
+        where: { studentId: auth.uid, status: EnrollmentStatus.ACTIVE },
+        select: { courseId: true, batchId: true },
+      });
+
+      const courseIds = enrollments.map((e) => e.courseId);
+      const batchIds = enrollments.map((e) => e.batchId).filter(Boolean) as string[];
+
+      if (courseIds.length === 0) {
+        return res.json({ quizzes: [] });
+      }
+
+      const batchCondition = batchIds.length > 0
+        ? [ { courseId: { in: courseIds }, batchId: null }, { batchId: { in: batchIds } } ]
+        : [ { courseId: { in: courseIds }, batchId: null } ];
+
+      where = {
+        OR: batchCondition,
+        ...(courseId ? { courseId } : {}),
+      };
+    } else if (auth.role === "TEACHER") {
+      where = { ...(courseId ? { courseId } : {}), course: { teachers: { some: { id: auth.uid } } } };
+    } else {
+      where = { ...(courseId ? { courseId } : {}) };
+    }
 
     const quizzes = await prisma.quiz.findMany({
       where,
@@ -165,6 +185,7 @@ quizzesRouter.get(
 
 const updateQuizSchema = z.object({
   courseId: z.string().min(1).optional(),
+  batchId: z.string().nullable().optional(),
   title: z.string().min(3).optional(),
   description: z.string().optional(),
   timeLimit: z.number().int().positive().nullable().optional(),
@@ -191,7 +212,10 @@ quizzesRouter.patch(
     const nextCourseId = parsed.data.courseId ?? quiz.courseId;
     if (!(await ensureCourseEditableByUser(auth, nextCourseId))) return res.status(403).json({ message: "Forbidden" });
 
-    const updated = await prisma.quiz.update({ where: { id: quizId }, data: { ...parsed.data, courseId: nextCourseId } });
+    const updatedData = { ...parsed.data, courseId: nextCourseId };
+    if (parsed.data.batchId === "") updatedData.batchId = null;
+
+    const updated = await prisma.quiz.update({ where: { id: quizId }, data: updatedData });
     return res.json({ quiz: updated });
   }),
 );

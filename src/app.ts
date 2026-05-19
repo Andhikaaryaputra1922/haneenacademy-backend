@@ -21,6 +21,8 @@ import { transactionsRouter } from "./modules/transactions/transactions.routes.j
 import { paymentsRouter } from "./modules/payments/payments.routes.js";
 import { teacherRouter } from "./modules/teacher/teacher.routes.js";
 import { schedulesRouter } from "./modules/schedules/schedules.routes.js";
+import { batchesRouter } from "./modules/batches/batches.routes.js";
+import { attendanceRouter } from "./modules/attendance/attendance.routes.js";
 
 
 import helmet from "helmet";
@@ -57,7 +59,7 @@ const globalLimit = rateLimit({
 
 const authLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 20, // Strict: only 20 attempts per 15 mins
+  max: 1000, // Increased for development
   message: { message: "Too many login/register attempts. Please try again later." },
 });
 
@@ -83,5 +85,7 @@ app.use(transactionsRouter);
 app.use(paymentsRouter);
 app.use(teacherRouter);
 app.use(schedulesRouter);
+app.use(batchesRouter);
+app.use(attendanceRouter);
 
 app.use(errorHandler);
