@@ -10,6 +10,7 @@ import path from "path";
 import fs from "fs";
 // @ts-ignore
 import midtransClient from "midtrans-client";
+import { computeEnrollmentPeriod } from "../packages/package-expiry.js";
 
 const allowedMimes = ["image/jpeg", "image/png", "image/webp", "application/pdf"];
 const storage = multer.diskStorage({
@@ -38,11 +39,26 @@ const upload = multer({
 
 export const paymentsRouter = Router();
 
-const snap = new midtransClient.Snap({
-  isProduction: process.env.MIDTRANS_IS_PRODUCTION === "true",
-  serverKey: process.env.MIDTRANS_SERVER_KEY || "SB-Mid-server-DUMMY",
-  clientKey: process.env.MIDTRANS_CLIENT_KEY || "SB-Mid-client-DUMMY"
-});
+// Kunci Midtrans WAJIB diisi lewat environment. Tidak ada nilai bawaan:
+// kunci dummy yang diketahui publik akan memungkinkan webhook "lunas" dipalsukan.
+function getMidtransServerKey(): string | null {
+  const key = process.env.MIDTRANS_SERVER_KEY?.trim();
+  return key ? key : null;
+}
+
+let snapClient: InstanceType<typeof midtransClient.Snap> | null = null;
+function getSnap() {
+  const serverKey = getMidtransServerKey();
+  if (!serverKey) return null;
+  if (!snapClient) {
+    snapClient = new midtransClient.Snap({
+      isProduction: process.env.MIDTRANS_IS_PRODUCTION === "true",
+      serverKey,
+      clientKey: process.env.MIDTRANS_CLIENT_KEY || ""
+    });
+  }
+  return snapClient;
+}
 
 const checkoutSchema = z.object({
   packageId: z.string()
@@ -113,6 +129,11 @@ paymentsRouter.post(
       ]
     };
 
+    const snap = getSnap();
+    if (!snap) {
+      console.error("MIDTRANS_SERVER_KEY belum diisi; checkout dibatalkan.");
+      return res.status(503).json({ message: "Pembayaran belum dikonfigurasi" });
+    }
     const snapResponse = await snap.createTransaction(parameter);
 
     // 3. Kembalikan token ke frontend
@@ -126,7 +147,11 @@ paymentsRouter.post(
     const payload = req.body;
 
     // Verifikasi Signature (wajib untuk keamanan)
-    const serverKey = process.env.MIDTRANS_SERVER_KEY || "SB-Mid-server-DUMMY";
+    const serverKey = getMidtransServerKey();
+    if (!serverKey) {
+      console.error("MIDTRANS_SERVER_KEY belum diisi; webhook ditolak.");
+      return res.status(503).json({ message: "Pembayaran belum dikonfigurasi" });
+    }
     const signatureKey = payload.signature_key;
     const orderId = payload.order_id;
     const statusCode = payload.status_code;
@@ -181,14 +206,15 @@ paymentsRouter.post(
             include: { packageCourses: true }
           });
           if (pkg) {
-            const expiresAt = pkg.defaultLessonLimit > 0
-              ? new Date(Date.now() + pkg.defaultLessonLimit * 24 * 60 * 60 * 1000)
-              : null;
+            const existingEnrollment = await txPrisma.packageEnrollment.findUnique({
+              where: { studentId_packageId: { studentId: tx.userId, packageId: tx.packageId } },
+            });
+            const { startedAt, expiresAt } = computeEnrollmentPeriod(pkg, existingEnrollment);
 
             await txPrisma.packageEnrollment.upsert({
               where: { studentId_packageId: { studentId: tx.userId, packageId: tx.packageId } },
-              update: { status: "ACTIVE", startedAt: new Date(), expiresAt },
-              create: { studentId: tx.userId, packageId: tx.packageId, status: "ACTIVE", expiresAt }
+              update: { status: "ACTIVE", startedAt, expiresAt },
+              create: { studentId: tx.userId, packageId: tx.packageId, status: "ACTIVE", startedAt, expiresAt }
             });
 
             // Enroll Courses di dalam paket
@@ -309,15 +335,16 @@ paymentsRouter.post(
         },
       });
 
-      const expiresAt = pkg.defaultLessonLimit > 0
-        ? new Date(Date.now() + pkg.defaultLessonLimit * 24 * 60 * 60 * 1000)
-        : null;
-
       // Enroll Paket
+      const existingEnrollment = await txPrisma.packageEnrollment.findUnique({
+        where: { studentId_packageId: { studentId: auth.uid, packageId: pkg.id } },
+      });
+      const { startedAt, expiresAt } = computeEnrollmentPeriod(pkg, existingEnrollment);
+
       await txPrisma.packageEnrollment.upsert({
         where: { studentId_packageId: { studentId: auth.uid, packageId: pkg.id } },
-        update: { status: "ACTIVE", startedAt: new Date(), expiresAt },
-        create: { studentId: auth.uid, packageId: pkg.id, status: "ACTIVE", expiresAt },
+        update: { status: "ACTIVE", startedAt, expiresAt },
+        create: { studentId: auth.uid, packageId: pkg.id, status: "ACTIVE", startedAt, expiresAt },
       });
 
       // Enroll Courses

@@ -85,6 +85,7 @@ const packageSchema = z.object({
   description:    z.string().optional(),
   price:          z.coerce.number().nonnegative(),
   defaultLessonLimit: z.coerce.number().int().nonnegative().default(0), // 0 = selamanya
+  durationInDays: z.coerce.number().int().nonnegative().optional(), // masa aktif langganan (hari); 0/kosong = ikut aturan lama
   isActive:       z.coerce.boolean().optional().default(true),
   courseIds:      z.array(z.string()).optional().default([]),
   classSchedule:  z.string().optional(),
