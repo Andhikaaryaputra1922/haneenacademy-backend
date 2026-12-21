@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { seedTryouts } from "./seed-tryouts.js";
 
 const prisma = new PrismaClient();
 
@@ -284,6 +285,8 @@ async function main() {
   console.log("  Siswa (Batch 2 aktif): siswa@haneen.com / password123");
   console.log("  Siswa (Batch 1 lama):  siswabatch1@haneen.com / password123");
   console.log("  Siswa Ramadhan:        tahfidz@haneen.com / password123");
+
+  await seedTryouts(prisma);
 }
 
 main()

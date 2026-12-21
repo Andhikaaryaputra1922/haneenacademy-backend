@@ -13,6 +13,7 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "prisma db seed",
+    "prisma:seed:tryout": "tsx prisma/seed-tryouts.ts",
     "maintenance": "tsx src/scripts/maintenance.ts",
     "postinstall": "prisma generate"
   },

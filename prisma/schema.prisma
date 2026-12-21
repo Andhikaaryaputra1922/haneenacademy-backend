@@ -40,6 +40,15 @@ model User {
   quizAttempts          QuizAttempt[]
   transactions          Transaction[]
   teacherCourses        Course[]               @relation("TeacherCourses")
+  createdQuestions      QuestionBank[]         @relation("QuestionCreator")
+  createdTryouts        Tryout[]               @relation("TryoutCreator")
+  reviewedTryouts       Tryout[]               @relation("TryoutReviewer")
+  tryoutRegistrations   TryoutRegistration[]
+  tryoutAttempts        TryoutAttempt[]
+  tryoutResults         TryoutResult[]
+  tryoutRankings        TryoutRanking[]
+  updatedSubtestRules   SubtestRule[]          @relation("SubtestRuleUpdater")
+  answerKeyChangeLogs   AnswerKeyChangeLog[]   @relation("AnswerKeyChanger")
 }
 
 model Course {
@@ -536,4 +545,248 @@ enum PackageEnrollmentStatus {
   ACTIVE
   EXPIRED
   CANCELED
+}
+
+enum TryoutStatus {
+  DRAFT
+  SUBMITTED
+  SCHEDULED
+  ONGOING
+  CLOSED
+}
+
+enum TryoutAccess {
+  FREE
+  PREMIUM
+}
+
+enum TryoutSubtest {
+  TWK
+  TIU
+  TKP
+}
+
+enum TryoutAttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  EXPIRED
+}
+
+model QuestionBank {
+  id              String               @id @default(cuid())
+  subtest         TryoutSubtest
+  topic           String?
+  questionText    String
+  explanation     String?
+  isSample        Boolean              @default(false)
+  createdById     String
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  createdBy       User                 @relation("QuestionCreator", fields: [createdById], references: [id])
+  options         QuestionOption[]
+  tryoutQuestions TryoutQuestion[]
+  answers         TryoutAnswer[]
+  keyChangeLogs   AnswerKeyChangeLog[]
+
+  @@index([subtest])
+  @@index([createdById])
+  @@map("question_bank")
+}
+
+model QuestionOption {
+  id          String         @id @default(cuid())
+  questionId  String
+  label       String
+  text        String
+  isCorrect   Boolean        @default(false)
+  weight      Int            @default(0)
+  orderNumber Int
+  question    QuestionBank   @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  answers     TryoutAnswer[]
+
+  @@index([questionId, orderNumber])
+  @@map("question_options")
+}
+
+model SubtestRule {
+  id            String        @id @default(cuid())
+  subtest       TryoutSubtest @unique
+  questionCount Int
+  correctScore  Int           @default(5)
+  passingGrade  Int
+  updatedById   String?
+  updatedAt     DateTime      @updatedAt
+  updatedBy     User?         @relation("SubtestRuleUpdater", fields: [updatedById], references: [id])
+
+  @@map("subtest_rules")
+}
+
+model Tryout {
+  id                   String               @id @default(cuid())
+  title                String
+  description          String?
+  status               TryoutStatus         @default(DRAFT)
+  access               TryoutAccess         @default(FREE)
+  openAt               DateTime?
+  closeAt              DateTime?
+  durationMinutes      Int                  @default(100)
+  quota                Int?
+  createdById          String
+  reviewedById         String?
+  reviewNote           String?
+  reviewedAt           DateTime?
+  submittedAt          DateTime?
+  reminderH1SentAt     DateTime?
+  reminder1HSentAt     DateTime?
+  rankingsCalculatedAt DateTime?
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  createdBy            User                 @relation("TryoutCreator", fields: [createdById], references: [id])
+  reviewedBy           User?                @relation("TryoutReviewer", fields: [reviewedById], references: [id])
+  questions            TryoutQuestion[]
+  registrations        TryoutRegistration[]
+  attempts             TryoutAttempt[]
+  results              TryoutResult[]
+  rankings             TryoutRanking[]
+  keyChangeLogs        AnswerKeyChangeLog[]
+
+  @@index([status])
+  @@index([access])
+  @@index([createdById])
+  @@index([openAt, closeAt])
+  @@map("tryouts")
+}
+
+model TryoutQuestion {
+  id          String        @id @default(cuid())
+  tryoutId    String
+  questionId  String
+  subtest     TryoutSubtest
+  orderNumber Int
+  tryout      Tryout        @relation(fields: [tryoutId], references: [id], onDelete: Cascade)
+  question    QuestionBank  @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([tryoutId, questionId])
+  @@index([tryoutId, subtest, orderNumber])
+  @@map("tryout_questions")
+}
+
+model TryoutRegistration {
+  id           String   @id @default(cuid())
+  userId       String
+  tryoutId     String
+  registeredAt DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tryout       Tryout   @relation(fields: [tryoutId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, tryoutId])
+  @@index([tryoutId])
+  @@map("registrations")
+}
+
+model TryoutAttempt {
+  id                String              @id @default(cuid())
+  userId            String
+  tryoutId          String
+  status            TryoutAttemptStatus @default(IN_PROGRESS)
+  startedAt         DateTime            @default(now())
+  expiresAt         DateTime
+  extraMinutesAdded Int                 @default(0)
+  timeExtendedAt    DateTime?
+  timeExtendedById  String?
+  submittedAt       DateTime?
+  questionOrderJson Json
+  optionOrderJson   Json
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tryout            Tryout              @relation(fields: [tryoutId], references: [id], onDelete: Cascade)
+  answers           TryoutAnswer[]
+  result            TryoutResult?
+  ranking           TryoutRanking?
+
+  @@unique([userId, tryoutId])
+  @@index([tryoutId, status])
+  @@index([expiresAt])
+  @@map("attempts")
+}
+
+model TryoutAnswer {
+  id               String          @id @default(cuid())
+  attemptId        String
+  questionId       String
+  selectedOptionId String?
+  isDoubtful       Boolean         @default(false)
+  answeredAt       DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  attempt          TryoutAttempt   @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question         QuestionBank    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  selectedOption   QuestionOption? @relation(fields: [selectedOptionId], references: [id], onDelete: SetNull)
+
+  @@unique([attemptId, questionId])
+  @@index([attemptId])
+  @@map("answers")
+}
+
+model TryoutResult {
+  id             String        @id @default(cuid())
+  attemptId      String        @unique
+  userId         String
+  tryoutId       String
+  scoreTwk       Int           @default(0)
+  scoreTiu       Int           @default(0)
+  scoreTkp       Int           @default(0)
+  scoreTotal     Int           @default(0)
+  passingTwk     Int
+  passingTiu     Int
+  passingTkp     Int
+  passed         Boolean       @default(false)
+  correctTwk     Int           @default(0)
+  correctTiu     Int           @default(0)
+  calculatedAt   DateTime      @default(now())
+  recalculatedAt DateTime?
+  attempt        TryoutAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tryout         Tryout        @relation(fields: [tryoutId], references: [id], onDelete: Cascade)
+
+  @@index([tryoutId, scoreTotal, scoreTkp, scoreTiu])
+  @@map("results")
+}
+
+model TryoutRanking {
+  id          String        @id @default(cuid())
+  tryoutId    String
+  attemptId   String        @unique
+  userId      String
+  rank        Int
+  percentile  Float
+  scoreTotal  Int
+  scoreTkp    Int
+  scoreTiu    Int
+  scoreTwk    Int
+  submittedAt DateTime
+  updatedAt   DateTime      @updatedAt
+  tryout      Tryout        @relation(fields: [tryoutId], references: [id], onDelete: Cascade)
+  attempt     TryoutAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([tryoutId, userId])
+  @@index([tryoutId, rank])
+  @@map("rankings")
+}
+
+model AnswerKeyChangeLog {
+  id              String       @id @default(cuid())
+  tryoutId        String?
+  questionId      String
+  changedById     String
+  previousKeyJson Json
+  newKeyJson      Json
+  reason          String?
+  changedAt       DateTime     @default(now())
+  tryout          Tryout?      @relation(fields: [tryoutId], references: [id], onDelete: SetNull)
+  question        QuestionBank @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  changedBy       User         @relation("AnswerKeyChanger", fields: [changedById], references: [id])
+
+  @@index([questionId])
+  @@index([tryoutId])
+  @@map("answer_key_change_logs")
 }

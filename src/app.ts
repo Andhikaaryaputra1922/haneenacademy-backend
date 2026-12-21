@@ -23,6 +23,7 @@ import { teacherRouter } from "./modules/teacher/teacher.routes.js";
 import { schedulesRouter } from "./modules/schedules/schedules.routes.js";
 import { batchesRouter } from "./modules/batches/batches.routes.js";
 import { attendanceRouter } from "./modules/attendance/attendance.routes.js";
+import { tryoutsRouter } from "./modules/tryouts/tryouts.routes.js";
 
 
 import helmet from "helmet";
@@ -52,6 +53,7 @@ app.use(cookieParser());
 const globalLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 200,
+  skip: (req) => req.path.startsWith("/tryouts/") && req.path.endsWith("/attempt/answer"),
   message: { message: "Too many requests from this IP, please try again after 15 minutes." },
   standardHeaders: true,
   legacyHeaders: false,
@@ -87,5 +89,6 @@ app.use(teacherRouter);
 app.use(schedulesRouter);
 app.use(batchesRouter);
 app.use(attendanceRouter);
+app.use(tryoutsRouter);
 
 app.use(errorHandler);
