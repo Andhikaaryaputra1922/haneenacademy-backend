@@ -4,6 +4,7 @@ import { prisma } from "../../prisma.js";
 import { asyncHandler } from "../../middlewares/async.js";
 import { requireAuth, requireRole } from "../../middlewares/auth.js";
 import { sendEmail, getPaymentSuccessTemplate } from "../../utils/email.js";
+import { computeEnrollmentPeriod } from "../packages/package-expiry.js";
 
 export const transactionsRouter = Router();
 
@@ -71,14 +72,15 @@ transactionsRouter.put(
             include: { packageCourses: true },
           });
           if (pkg) {
-            const expiresAt = pkg.defaultLessonLimit > 0
-              ? new Date(Date.now() + pkg.defaultLessonLimit * 24 * 60 * 60 * 1000)
-              : null;
+            const existingEnrollment = await txPrisma.packageEnrollment.findUnique({
+              where: { studentId_packageId: { studentId: tx.userId, packageId: tx.packageId } },
+            });
+            const { startedAt, expiresAt } = computeEnrollmentPeriod(pkg, existingEnrollment);
 
             await txPrisma.packageEnrollment.upsert({
               where: { studentId_packageId: { studentId: tx.userId, packageId: tx.packageId } },
-              update: { status: "ACTIVE", startedAt: new Date(), expiresAt },
-              create: { studentId: tx.userId, packageId: tx.packageId, status: "ACTIVE", expiresAt },
+              update: { status: "ACTIVE", startedAt, expiresAt },
+              create: { studentId: tx.userId, packageId: tx.packageId, status: "ACTIVE", startedAt, expiresAt },
             });
             for (const pc of pkg.packageCourses) {
               await txPrisma.enrollment.upsert({
